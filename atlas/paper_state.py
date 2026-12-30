@@ -209,43 +209,9 @@ def account_integrity_report(broker, demo_run_completed: bool = False):
 
     manager = getattr(broker, "_paper_order_manager", None)
     if manager is not None:
-        reconcile = getattr(manager, "reconcile", None)
-        if callable(reconcile):
-            reconciliation = reconcile()
-        else:
-            # Streamlit Cloud can temporarily retain an older imported class
-            # while paper_state.py has already hot-reloaded. Use a compatible,
-            # read-only ledger comparison rather than crashing the whole app.
-            broker_by_id = {fill.order_id: fill for fill in broker.fills}
-            referenced = {}
-            issues = []
-            try:
-                orders = manager.list_orders()
-                for order in orders:
-                    order_qty = 0.0
-                    for fill in order.fills:
-                        if fill.order_id in referenced:
-                            issues.append("fill_referenced_by_multiple_orders")
-                        referenced[fill.order_id] = order.client_order_id
-                        other = broker_by_id.get(fill.order_id)
-                        if other is None:
-                            issues.append("order_fill_missing_from_broker")
-                        elif other.model_dump(mode="json") != fill.model_dump(mode="json"):
-                            issues.append("order_broker_fill_mismatch")
-                        order_qty += fill.quantity
-                    if abs(order_qty - order.filled_quantity) > 1e-9:
-                        issues.append("filled_quantity_mismatch")
-                legacy_demo_ids = {
-                    fill.order_id for fill in broker.fills
-                    if getattr(fill.asset, "venue", None) == "demo"
-                    or fill.asset.symbol in {"DEMO_STOCK", "DEMO_COIN"}
-                }
-                if any(fill_id not in referenced and fill_id not in legacy_demo_ids
-                       for fill_id in broker_by_id):
-                    issues.append("unmatched_broker_fill")
-                reconciliation = {"matches": not issues, "issues": [{"code": code} for code in issues]}
-            except Exception as exc:
-                reconciliation = {"matches": False, "issues": [{"code": f"legacy_reconcile_unavailable: {type(exc).__name__}"}]}
+        # Do not call a potentially stale manager.reconcile method: Streamlit
+        # hot reload can retain an instance whose class method predates this fix.
+        reconciliation = _reconcile_paper_ledger_readonly(broker)
 
         checks.append({
             "check": "订单与成交账本",
@@ -301,6 +267,73 @@ def export_state(broker, demo_run_completed: bool) -> str:
     return json.dumps(document, ensure_ascii=False, indent=2)
 
 
+def _reconcile_paper_ledger_readonly(broker):
+    """Version-independent read-only reconciliation for Streamlit hot reloads."""
+    manager = getattr(broker, "_paper_order_manager", None)
+    if manager is None:
+        return {"matches": True, "issues": []}
+    broker_fills = list(broker.fills)
+    broker_by_id = {fill.order_id: fill for fill in broker_fills}
+    issues = []
+    if len(broker_by_id) != len(broker_fills):
+        issues.append({"code": "duplicate_broker_fill_id"})
+    referenced = {}
+    try:
+        orders = manager.list_orders()
+        for order in orders:
+            total_qty = 0.0
+            notional = 0.0
+            for fill in order.fills:
+                fill_id = fill.order_id
+                if fill_id in referenced:
+                    issues.append({"code": "fill_referenced_by_multiple_orders", "fill_id": fill_id})
+                referenced[fill_id] = order.client_order_id
+                broker_fill = broker_by_id.get(fill_id)
+                if broker_fill is None:
+                    issues.append({"code": "order_fill_missing_from_broker",
+                                   "client_order_id": order.client_order_id, "fill_id": fill_id})
+                elif broker_fill.model_dump(mode="json") != fill.model_dump(mode="json"):
+                    issues.append({"code": "order_broker_fill_mismatch",
+                                   "client_order_id": order.client_order_id, "fill_id": fill_id})
+                total_qty += fill.quantity
+                notional += fill.quantity * fill.price
+            if abs(total_qty - order.filled_quantity) > 1e-9:
+                issues.append({"code": "filled_quantity_mismatch",
+                               "client_order_id": order.client_order_id})
+            if (total_qty > 0 and order.average_fill_price is not None
+                    and abs(notional / total_qty - order.average_fill_price) > 1e-8):
+                issues.append({"code": "average_fill_price_mismatch",
+                               "client_order_id": order.client_order_id})
+            if order.status.value == "filled" and order.remaining_quantity > 1e-9:
+                issues.append({"code": "filled_order_has_remaining_quantity",
+                               "client_order_id": order.client_order_id})
+            if order.filled_quantity > 0 and order.status.value in {
+                "created", "submitted", "rejected", "expired"
+            }:
+                issues.append({"code": "filled_order_status_inconsistent",
+                               "client_order_id": order.client_order_id})
+    except Exception as exc:
+        return {"matches": False, "issues": [
+            {"code": f"readonly_reconcile_unavailable:{type(exc).__name__}"}
+        ]}
+    # Only explicitly marked synthetic demo fills are exempt from managed-order
+    # matching. Every other unreferenced broker fill remains a hard failure.
+    demo_fill_ids = {
+        fill.order_id for fill in broker_fills
+        if getattr(fill.asset, "venue", None) == "demo"
+        or fill.asset.symbol in {"DEMO_STOCK", "DEMO_COIN"}
+    }
+    demo_fill_ids.update(
+        fill.order_id for key, fill in getattr(broker, "_idempotency_keys", {}).items()
+        if isinstance(key, str) and key.startswith("demo:")
+    )
+    for fill_id in broker_by_id:
+        if fill_id not in referenced and fill_id not in demo_fill_ids:
+            issues.append({"code": "unmatched_broker_fill", "fill_id": fill_id})
+    return {"matches": not issues, "issues": issues,
+            "legacy_demo_fills": len(demo_fill_ids)}
+
+
 def _validate_restored_account(broker, payload):
     """Fail closed when a restored paper account contains inconsistent ledgers."""
     import math
@@ -340,13 +373,10 @@ def _validate_restored_account(broker, payload):
         if not idempotency_key or fill.order_id not in set(fill_ids):
             raise ValueError("Persisted idempotency key references a missing fill.")
 
-    manager = getattr(broker, "_paper_order_manager", None)
-    reconcile = getattr(manager, "reconcile", None) if manager is not None else None
-    if callable(reconcile):
-        report = reconcile()
-        if not report["matches"]:
-            codes = sorted({issue["code"] for issue in report["issues"]})
-            raise ValueError("Persisted order/fill ledgers do not reconcile: " + ", ".join(codes))
+    report = _reconcile_paper_ledger_readonly(broker)
+    if not report["matches"]:
+        codes = sorted({issue["code"] for issue in report["issues"]})
+        raise ValueError("Persisted order/fill ledgers do not reconcile: " + ", ".join(codes))
 
 
 def _restore(payload, broker_factory):
