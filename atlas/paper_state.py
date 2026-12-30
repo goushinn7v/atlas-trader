@@ -193,6 +193,19 @@ def _serialize(broker, demo_run_completed):
     }
 
 
+
+def export_state(broker, demo_run_completed: bool) -> str:
+    """Return a portable JSON backup of the current paper account."""
+    from datetime import datetime, timezone
+
+    document = {
+        "format": "atlas-trader-paper-backup",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "state": _serialize(broker, demo_run_completed),
+    }
+    return json.dumps(document, ensure_ascii=False, indent=2)
+
+
 def _restore(payload, broker_factory):
     # Import models lazily to avoid package initialization cycles in cloud reloads.
     from atlas.models import Fill, Position
