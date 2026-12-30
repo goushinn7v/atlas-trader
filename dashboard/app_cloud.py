@@ -88,7 +88,13 @@ broker = st.session_state.broker
 st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
 _persist = storage_status()
 if _persist["durable"]:
-    st.success("账户存储：Supabase 云端持久化已配置。")
+    st.success("账户存储：已检测到 Supabase 配置。")
+    if st.button("测试 Supabase 云端读写（不影响模拟账户）"):
+        try:
+            paper_state.healthcheck()
+            st.success("云端读写自检通过：测试记录已写入、读取并清理。模拟账户数据未改动。")
+        except Exception as exc:
+            st.error(f"云端读写自检失败：{exc}")
 else:
     st.error("账户存储尚未持久化：" + _persist["message"])
 c1, c2, c3 = st.columns(3)
