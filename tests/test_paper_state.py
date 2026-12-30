@@ -86,3 +86,65 @@ def test_order_retry_after_restart_returns_existing_order_without_duplicate_fill
     assert [event["event_type"] for event in same.audit_events] == ["submitted", "fill_applied"]
     assert len(restored.fills) == 1
     assert restored.cash == 9900
+
+
+def test_restore_rejects_non_finite_account_cash(tmp_path, monkeypatch):
+    state_file = tmp_path / "invalid-cash.json"
+    monkeypatch.setattr("atlas.paper_state.STATE_PATH", state_file)
+    monkeypatch.setattr("atlas.paper_state._supabase_config", lambda: ("", ""))
+    save_state(PaperBroker(starting_cash=10000), False)
+    payload = json.loads(state_file.read_text(encoding="utf-8"))
+    payload["cash"] = float("nan")
+    state_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    import pytest
+    with pytest.raises(RuntimeError, match="cash is not finite"):
+        load_state(lambda **kw: PaperBroker(**kw))
+
+
+def test_restore_rejects_order_and_broker_fill_ledger_mismatch(tmp_path, monkeypatch):
+    from atlas.orders import PaperOrderManager
+
+    state_file = tmp_path / "invalid-ledger.json"
+    monkeypatch.setattr("atlas.paper_state.STATE_PATH", state_file)
+    monkeypatch.setattr("atlas.paper_state._supabase_config", lambda: ("", ""))
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    request = OrderRequest(
+        asset=Asset(symbol="LEDGER", asset_class=AssetClass.STOCK, venue="paper"),
+        side=Side.BUY, quantity=2, reference_price=100,
+        signal_engine="test", confidence=0.9,
+    )
+    manager.submit(request, "ledger-order")
+    manager.apply_fill("ledger-order", 1)
+    save_state(broker, False)
+
+    payload = json.loads(state_file.read_text(encoding="utf-8"))
+    payload["orders"][0]["fills"] = []
+    state_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    import pytest
+    with pytest.raises(RuntimeError, match="do not reconcile"):
+        load_state(lambda **kw: PaperBroker(**kw))
+
+
+def test_restore_rejects_position_key_mismatch(tmp_path, monkeypatch):
+    state_file = tmp_path / "invalid-position.json"
+    monkeypatch.setattr("atlas.paper_state.STATE_PATH", state_file)
+    monkeypatch.setattr("atlas.paper_state._supabase_config", lambda: ("", ""))
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    request = OrderRequest(
+        asset=Asset(symbol="POSITION", asset_class=AssetClass.STOCK, venue="paper"),
+        side=Side.BUY, quantity=1, reference_price=100,
+        signal_engine="test", confidence=0.9,
+    )
+    broker.execute(request)
+    save_state(broker, False)
+
+    payload = json.loads(state_file.read_text(encoding="utf-8"))
+    payload["positions"]["wrong-key"] = payload["positions"].pop("stock:POSITION")
+    state_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    import pytest
+    with pytest.raises(RuntimeError, match="position key mismatch"):
+        load_state(lambda **kw: PaperBroker(**kw))
