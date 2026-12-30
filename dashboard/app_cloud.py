@@ -109,6 +109,14 @@ st.dataframe(
     use_container_width=True,
     hide_index=True,
 )
+if integrity.get("diagnostics"):
+    with st.expander("查看只读异常明细", expanded=True):
+        st.caption("以下仅展示用于定位问题的成交/订单元数据；不会修改、删除或补造任何记录。")
+        st.dataframe(
+            pd.DataFrame(integrity["diagnostics"]),
+            use_container_width=True,
+            hide_index=True,
+        )
 if st.button("重新执行账户完整性检查", use_container_width=True):
     st.rerun()
 st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
