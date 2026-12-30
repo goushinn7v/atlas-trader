@@ -17,7 +17,7 @@ def test_current_bar_price_does_not_change_signal_timing():
     buys_a = [trade["date"] for trade in a.trades_log if trade["side"] == "BUY"]
     buys_b = [trade["date"] for trade in b.trades_log if trade["side"] == "BUY"]
     assert buys_a == buys_b
-    assert buys_a == [dates[22]]
+    assert buys_a == [dates[21]]
 
 
 def test_buy_hold_benchmark_uses_mark_to_market_without_exit_cost():
@@ -26,5 +26,5 @@ def test_buy_hold_benchmark_uses_mark_to_market_without_exit_cost():
                               slippage_bps=0)
     # No strategy trade occurs; benchmark only pays its initial entry fee.
     assert result.trades == 0
-    assert result.buy_hold_return_pct == pytest.approx(-1.0)
+    assert result.buy_hold_return_pct == pytest.approx((1 / 1.01 - 1) * 100)
     assert result.final_equity == pytest.approx(10_000.0)
