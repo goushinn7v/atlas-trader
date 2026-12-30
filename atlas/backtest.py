@@ -1,0 +1,93 @@
+"""Long-only moving-average crossover backtester (paper research only)."""
+from __future__ import annotations
+from dataclasses import dataclass, asdict
+from typing import Iterable
+import math
+
+@dataclass
+class BacktestResult:
+    initial_cash: float
+    final_equity: float
+    total_return_pct: float
+    max_drawdown_pct: float
+    trades: int
+    win_rate_pct: float
+    fees_paid: float
+    equity_curve: list[dict]
+    trades_log: list[dict]
+
+    def summary(self):
+        return {k: v for k, v in asdict(self).items() if k not in ("equity_curve", "trades_log")}
+
+
+def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None,
+                     initial_cash: float = 10000.0, fast_window: int = 5,
+                     slow_window: int = 20, fee_rate: float = 0.001,
+                     slippage_bps: float = 5.0) -> BacktestResult:
+    px = [float(x) for x in prices]
+    if fast_window < 2 or slow_window <= fast_window:
+        raise ValueError("Require 2 <= fast_window < slow_window.")
+    if len(px) < slow_window + 2:
+        raise ValueError(f"Need at least slow_window + 2 prices ({slow_window + 2}).")
+    if any(not math.isfinite(x) or x <= 0 for x in px):
+        raise ValueError("Prices must be finite positive numbers.")
+    if initial_cash <= 0 or fee_rate < 0 or slippage_bps < 0:
+        raise ValueError("Cash must be positive; fee and slippage cannot be negative.")
+    labels = list(dates) if dates is not None else [str(i) for i in range(len(px))]
+    if len(labels) != len(px):
+        raise ValueError("Dates and prices must have equal lengths.")
+    cash, qty, fees = float(initial_cash), 0.0, 0.0
+    entry_cost = None
+    closed_pnls = []
+    log, curve = [], []
+    slip = slippage_bps / 10000.0
+    for i, price in enumerate(px):
+        action = None
+        if i >= slow_window:
+            # Signals use bars strictly before the current bar; fill occurs at current close.
+            fast = sum(px[i-fast_window:i]) / fast_window
+            slow = sum(px[i-slow_window:i]) / slow_window
+            target_long = fast > slow
+            if target_long and qty == 0:
+                fill = price * (1 + slip)
+                q = cash / (fill * (1 + fee_rate))
+                notional = q * fill
+                fee = notional * fee_rate
+                cash -= notional + fee
+                qty = q
+                entry_cost = fill * (1 + fee_rate)
+                fees += fee
+                action = "BUY"
+                log.append({"date": labels[i], "side": action, "price": fill, "quantity": q, "fee": fee})
+            elif not target_long and qty > 0:
+                fill = price * (1 - slip)
+                notional = qty * fill
+                fee = notional * fee_rate
+                pnl = qty * (fill - entry_cost) - fee
+                cash += notional - fee
+                closed_pnls.append(pnl)
+                fees += fee
+                log.append({"date": labels[i], "side": "SELL", "price": fill, "quantity": qty, "fee": fee, "trade_pnl": pnl})
+                qty, entry_cost, action = 0.0, None, "SELL"
+        curve.append({"date": labels[i], "equity": cash + qty * price, "price": price, "action": action or "HOLD"})
+    final_equity = cash + qty * px[-1]
+    peak, max_dd = float(initial_cash), 0.0
+    for point in curve:
+        peak = max(peak, point["equity"])
+        if peak > 0:
+            max_dd = max(max_dd, (peak - point["equity"]) / peak)
+    return BacktestResult(float(initial_cash), final_equity,
+        (final_equity / initial_cash - 1) * 100, max_dd * 100,
+        len(closed_pnls), (sum(p > 0 for p in closed_pnls) / len(closed_pnls) * 100) if closed_pnls else 0.0,
+        fees, curve, log)
+
+
+def make_demo_prices(n: int = 240) -> tuple[list[str], list[float]]:
+    """Deterministic synthetic series. Not historical or live market data."""
+    prices, p = [], 100.0
+    for i in range(n):
+        drift = 0.0012 if (i // 40) % 2 == 0 else -0.00045
+        wave = 0.008 * math.sin(i / 7.0) + 0.003 * math.sin(i / 2.9)
+        p *= max(0.01, 1 + drift + wave)
+        prices.append(round(p, 4))
+    return [f"bar-{i+1:03d}" for i in range(n)], prices
