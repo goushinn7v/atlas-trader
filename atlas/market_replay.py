@@ -35,9 +35,31 @@ class MarketDataQualityGate:
         self.accepted_count = 0
         self.rejected_count = 0
         self.last_rejection: str | None = None
+        self.connected = True
+        self.resync_required = False
+
+    def mark_disconnected(self) -> None:
+        """Fail closed after a feed outage until an authoritative snapshot is applied."""
+        self.connected = False
+        self.resync_required = True
+        self.last_rejection = "feed_disconnected"
+
+    def mark_reconnected(self, snapshot_sequence: int) -> None:
+        """Resume only from a trusted snapshot sequence supplied by the feed adapter."""
+        if snapshot_sequence < 0:
+            raise ValueError("snapshot_sequence must be non-negative.")
+        self.connected = True
+        self.resync_required = False
+        self.last_sequence = snapshot_sequence
+        self.seen_ids.clear()
+        self.last_rejection = None
 
     def accept(self, event: MarketEvent, now: datetime | None = None) -> tuple[bool, str]:
         now = now or datetime.now(timezone.utc)
+        if not self.connected or self.resync_required:
+            self.rejected_count += 1
+            self.last_rejection = "resync_required"
+            return False, "resync_required"
         reason = None
         if not event.event_id:
             reason = "missing_event_id"
@@ -83,5 +105,7 @@ class MarketDataQualityGate:
             "rejected_count": self.rejected_count,
             "last_sequence": self.last_sequence,
             "last_rejection": self.last_rejection,
-            "healthy": self.rejected_count == 0 or self.last_rejection is None,
+            "healthy": self.connected and not self.resync_required and self.last_rejection is None,
+            "connected": self.connected,
+            "resync_required": self.resync_required,
         }
