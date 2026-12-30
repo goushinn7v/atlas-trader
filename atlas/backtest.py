@@ -44,9 +44,15 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError("Cash must be positive; fee and slippage cannot be negative.")
     if slippage_bps >= 10000:
         raise ValueError("Slippage must be below 10000 basis points to keep sell prices positive.")
-    labels = list(dates) if dates is not None else [str(i) for i in range(len(px))]
+    labels = [str(value).strip() for value in dates] if dates is not None else [str(i) for i in range(len(px))]
     if len(labels) != len(px):
         raise ValueError("Dates and prices must have equal lengths.")
+    if any(not label for label in labels):
+        raise ValueError("Dates must not contain empty values.")
+    if len(set(labels)) != len(labels):
+        raise ValueError("Dates must be unique; duplicate observations are not allowed.")
+    if any(current <= previous for previous, current in zip(labels, labels[1:])):
+        raise ValueError("Dates must be in strictly increasing chronological order.")
     cash, qty, fees = float(initial_cash), 0.0, 0.0
     entry_cost = None
     closed_pnls = []
