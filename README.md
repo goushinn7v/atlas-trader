@@ -1,0 +1,41 @@
+# Atlas Trader — Cross-Market Paper Trading MVP
+
+Modular Python starter for researching and paper-trading stocks and crypto from one control plane.
+
+## Safety defaults
+- Paper trading only. The included broker is simulated and cannot submit live orders.
+- No exchange/broker credentials required; no withdrawals or wallet signing.
+- Live execution is intentionally not implemented.
+- Market-data adapters are not yet connected; demo data is synthetic and not live.
+
+## Features
+- Common asset, quote, signal, order, position and portfolio models.
+- Five signal engines plus signal router: order flow, momentum, volatility, whale-flow, arbitrage.
+- Risk checks, simulated execution, FastAPI API, Streamlit dashboard.
+- Unit tests for routing, risk limits and paper fills.
+
+## Run locally
+Python 3.11+:
+```bash
+pip install -r requirements.txt
+uvicorn atlas.api:app --reload
+```
+API docs: http://127.0.0.1:8000/docs
+
+Cloud dashboard:
+```bash
+streamlit run dashboard/app_cloud.py
+```
+
+Tests: `pytest -q`
+
+## Free Streamlit Community Cloud
+1. Sign in at https://share.streamlit.io/ with GitHub.
+2. Create app from this repository.
+3. Main file path: `dashboard/app_cloud.py`.
+4. Deploy and open the app URL on iPhone.
+
+Free apps can sleep after inactivity; in-memory paper state may reset after restarts. Not suitable for 24/7 or live trading.
+
+## Limitations / next steps
+QuantConnect LEAN is the selected future backtesting foundation but is not embedded yet. Real stock/crypto feeds, order-book depth, on-chain whale data, cross-venue executable depth, fee schedules, and historical backtesting adapters are not implemented. This MVP only validates signal/risk/paper plumbing using synthetic demo quotes. Never connect live credentials to this starter.
