@@ -123,3 +123,27 @@ def test_order_audit_events_record_each_lifecycle_transition():
     assert events[1]["details"]["price"] == 100
     assert all(event["event_id"] and event["timestamp"] for event in events)
     assert all(event["status"] for event in events)
+
+
+def test_reconcile_matches_order_fills_to_broker_ledger_read_only():
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    manager.submit(make_request(), "reconcile-ok")
+    manager.apply_fill("reconcile-ok", 2, 100)
+    before = (broker.cash, len(broker.fills), manager.get("reconcile-ok").filled_quantity)
+    report = manager.reconcile()
+    after = (broker.cash, len(broker.fills), manager.get("reconcile-ok").filled_quantity)
+    assert report["matches"] is True
+    assert report["orders_checked"] == 1
+    assert report["broker_fills_checked"] == 1
+    assert report["issues"] == []
+    assert before == after
+
+
+def test_reconcile_reports_unmatched_broker_fill():
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    broker.execute(make_request(quantity=1), idempotency_key="orphan-fill")
+    report = manager.reconcile()
+    assert report["matches"] is False
+    assert report["issues"][0]["code"] == "unmatched_broker_fill"
