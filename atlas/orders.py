@@ -283,11 +283,21 @@ class PaperOrderManager:
                     issues.append({"code": "filled_order_has_remaining_quantity", "client_order_id": order.client_order_id})
                 if order.filled_quantity > 0 and order.status in {OrderStatus.CREATED, OrderStatus.SUBMITTED, OrderStatus.REJECTED, OrderStatus.EXPIRED}:
                     issues.append({"code": "filled_order_status_inconsistent", "client_order_id": order.client_order_id})
+            # Legacy synthetic demo runs execute directly through PaperBroker
+            # and use stable "demo:" idempotency keys rather than managed orders.
+            # Treat those fills as a separately identifiable demo ledger, not as
+            # corrupt/orphaned order fills. All other unreferenced fills still fail.
+            demo_fill_ids = {
+                fill.order_id
+                for key, fill in self.broker._idempotency_keys.items()
+                if isinstance(key, str) and key.startswith("demo:")
+            }
             for fill_id in broker_by_id:
-                if fill_id not in referenced:
+                if fill_id not in referenced and fill_id not in demo_fill_ids:
                     issues.append({"code": "unmatched_broker_fill", "fill_id": fill_id})
             return {"matches": not issues, "orders_checked": len(self._orders),
-                    "broker_fills_checked": len(broker_fills), "issues": issues}
+                    "broker_fills_checked": len(broker_fills),
+                    "legacy_demo_fills": len(demo_fill_ids), "issues": issues}
 
     def _get(self, client_order_id: str) -> PaperOrder:
         try:
