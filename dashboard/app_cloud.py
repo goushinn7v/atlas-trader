@@ -329,7 +329,7 @@ if st.session_state.get("backtest_prices") is not None:
         train_size = wf1.number_input("训练窗口长度（根）", min_value=60, max_value=max(60, total_bars-22), value=train_default, step=20, key="wf_train")
         test_default = min(60, max(22, total_bars-int(train_size)))
         test_size = wf2.number_input("测试窗口长度（根）", min_value=22, max_value=max(22, total_bars-60), value=test_default, step=10, key="wf_test")
-        step_size = wf3.number_input("滚动步长（根）", min_value=1, max_value=int(test_size), value=int(test_size), step=1, key="wf_step")
+        step_size = wf3.number_input("滚动步长（根；不得小于测试窗口）", min_value=int(test_size), max_value=max(int(test_size), total_bars), value=int(test_size), step=1, key="wf_step")
         if st.button("运行滚动样本外验证", use_container_width=True):
             try:
                 wf = walk_forward_sma(
