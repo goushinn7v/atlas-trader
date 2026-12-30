@@ -42,3 +42,26 @@ def test_quality_gate_rejects_crossed_market_without_consuming_sequence():
     event.quote.bid = 102
     assert gate.accept(event, now) == (False, "crossed_market")
     assert gate.accept(make_event("valid", 1, now), now) == (True, "accepted")
+
+
+
+def test_quality_gate_detects_sequence_gap_and_reports_metrics():
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    gate = MarketDataQualityGate()
+    assert gate.accept(make_event("first", 7, now), now) == (True, "accepted")
+    assert gate.accept(make_event("third", 9, now), now) == (False, "sequence_gap")
+    snapshot = gate.snapshot()
+    assert snapshot["accepted_count"] == 1
+    assert snapshot["rejected_count"] == 1
+    assert snapshot["last_sequence"] == 7
+    assert snapshot["last_rejection"] == "sequence_gap"
+    assert snapshot["healthy"] is False
+    assert gate.accept(make_event("second", 8, now), now) == (True, "accepted")
+    assert gate.snapshot()["healthy"] is True
+
+
+def test_quality_gate_rejects_missing_id_and_negative_sequence():
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    gate = MarketDataQualityGate()
+    assert gate.accept(make_event("", 1, now), now) == (False, "missing_event_id")
+    assert gate.accept(make_event("negative", -1, now), now) == (False, "invalid_sequence")
