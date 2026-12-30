@@ -181,7 +181,7 @@ def healthcheck():
 
 def _serialize(broker, demo_run_completed):
     return {
-        "version": 2,
+        "version": 3,
         "cash": broker.cash,
         "slippage_bps": broker.slippage_bps,
         "fee_rate": broker.fee_rate,
@@ -190,6 +190,7 @@ def _serialize(broker, demo_run_completed):
         "fills": [f.model_dump(mode="json") for f in broker.fills],
         "idempotency_keys": {k: v.order_id for k, v in getattr(broker, "_idempotency_keys", {}).items()},
         "demo_run_completed": bool(demo_run_completed),
+        "orders": getattr(getattr(broker, "_paper_order_manager", None), "export_state", lambda: [])(),
     }
 
 
@@ -209,7 +210,7 @@ def export_state(broker, demo_run_completed: bool) -> str:
 def _restore(payload, broker_factory):
     # Import models lazily to avoid package initialization cycles in cloud reloads.
     from atlas.models import Fill, Position
-    if payload.get("version") not in (1, 2):
+    if payload.get("version") not in (1, 2, 3):
         raise ValueError("Unsupported paper state version")
     broker = broker_factory(
         starting_cash=float(payload["cash"]),
@@ -223,6 +224,10 @@ def _restore(payload, broker_factory):
     broker._idempotency_keys = {
         k: fills_by_id[v] for k, v in payload.get("idempotency_keys", {}).items() if v in fills_by_id
     }
+    if payload.get("orders"):
+        from atlas.orders import PaperOrderManager
+        manager = PaperOrderManager(broker)
+        manager.restore_state(payload["orders"])
     return broker, bool(payload.get("demo_run_completed", False))
 
 
