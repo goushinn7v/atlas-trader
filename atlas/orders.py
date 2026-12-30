@@ -41,6 +41,7 @@ class PaperOrder:
     average_fill_price: float | None = None
     reject_reason: str | None = None
     fills: list[Fill] = field(default_factory=list)
+    audit_events: list[dict] = field(default_factory=list)
 
     @property
     def remaining_quantity(self) -> float:
@@ -96,6 +97,15 @@ class PaperOrderManager:
             ) from exc
         return order
 
+    def _record_event(self, order: PaperOrder, event_type: str, details: dict | None = None) -> None:
+        order.audit_events.append({
+            "event_id": str(uuid4()),
+            "event_type": event_type,
+            "status": order.status.value,
+            "timestamp": order.updated_at.isoformat(),
+            "details": details or {},
+        })
+
     def submit(self, request: OrderRequest, client_order_id: str) -> PaperOrder:
         if not client_order_id or not client_order_id.strip():
             raise ValueError("client_order_id is required.")
@@ -110,6 +120,7 @@ class PaperOrderManager:
                                    broker_order_id=f"paper-{uuid4()}")
                 order.status = OrderStatus.SUBMITTED
                 order.updated_at = _now()
+                self._record_event(order, "submitted", {"quantity": request.quantity, "reference_price": request.reference_price})
                 self._orders[client_order_id] = order
                 return order
             return self._commit(client_order_id, mutation)
@@ -139,6 +150,7 @@ class PaperOrderManager:
                 order.status = (OrderStatus.FILLED if order.remaining_quantity <= 1e-12
                                 else OrderStatus.PARTIALLY_FILLED)
                 order.updated_at = _now()
+                self._record_event(order, "fill_applied", {"quantity": fill.quantity, "price": fill.price, "fill_id": fill.order_id})
                 return order
 
             return self._commit(client_order_id, mutation)
@@ -150,6 +162,7 @@ class PaperOrderManager:
                     raise ValueError(f"Cannot cancel order in {order.status.value} state.")
                 order.status = OrderStatus.CANCEL_PENDING
                 order.updated_at = _now()
+                self._record_event(order, "cancel_requested")
                 return order
 
             return self._commit(client_order_id, mutation)
@@ -161,6 +174,7 @@ class PaperOrderManager:
                     raise ValueError("Order is not awaiting cancellation.")
                 order.status = OrderStatus.CANCELLED
                 order.updated_at = _now()
+                self._record_event(order, "cancel_confirmed")
                 return order
 
             return self._commit(client_order_id, mutation)
@@ -173,6 +187,7 @@ class PaperOrderManager:
                 order.status = OrderStatus.REJECTED
                 order.reject_reason = reason.strip() or "Rejected by paper simulator."
                 order.updated_at = _now()
+                self._record_event(order, "rejected", {"reason": order.reject_reason})
                 return order
 
             return self._commit(client_order_id, mutation)
@@ -184,6 +199,7 @@ class PaperOrderManager:
                     raise ValueError(f"Cannot expire order in {order.status.value} state.")
                 order.status = OrderStatus.EXPIRED
                 order.updated_at = _now()
+                self._record_event(order, "expired")
                 return order
 
             return self._commit(client_order_id, mutation)
@@ -208,6 +224,7 @@ class PaperOrderManager:
                 "average_fill_price": o.average_fill_price,
                 "reject_reason": o.reject_reason,
                 "fills": [f.model_dump(mode="json") for f in o.fills],
+                "audit_events": deepcopy(o.audit_events),
             } for o in self._orders.values()]
 
     def restore_state(self, rows: list[dict]) -> None:
@@ -227,6 +244,7 @@ class PaperOrderManager:
                     average_fill_price=row.get("average_fill_price"),
                     reject_reason=row.get("reject_reason"),
                     fills=[Fill.model_validate(f) for f in row.get("fills", [])],
+                    audit_events=deepcopy(row.get("audit_events", [])),
                 )
                 if order.filled_quantity < 0 or order.remaining_quantity < -1e-12:
                     raise ValueError("Persisted order quantities are invalid.")
