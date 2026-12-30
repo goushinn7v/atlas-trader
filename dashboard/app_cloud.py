@@ -40,6 +40,8 @@ if "broker" not in st.session_state:
     st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
 if "last_result" not in st.session_state:
     st.session_state.last_result = None
+if "demo_run_completed" not in st.session_state:
+    st.session_state.demo_run_completed = False
 if "risk_manager" not in st.session_state:
     st.session_state.risk_manager = build_risk_manager()
 if "backtest_result" not in st.session_state:
@@ -54,7 +56,7 @@ c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 
 left, right = st.columns(2)
 with left:
-    if st.button("运行一轮六引擎分析", type="primary", use_container_width=True):
+    if st.button("运行一轮六引擎分析", type="primary", use_container_width=True, disabled=st.session_state.demo_run_completed):
         # Use the named parameter only when the deployed demo module supports it.
         # This avoids positional-argument mismatches during Streamlit Cloud rollouts.
         demo_params = inspect.signature(run_demo).parameters
@@ -62,11 +64,13 @@ with left:
             st.session_state.last_result = run_demo(broker, risk_manager=st.session_state.risk_manager)
         else:
             st.session_state.last_result = run_demo(broker)
+        st.session_state.demo_run_completed = True
         st.rerun()
 with right:
     if st.button("重置模拟账户", use_container_width=True):
         st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
         st.session_state.last_result = None
+        st.session_state.demo_run_completed = False
         st.session_state.risk_manager = build_risk_manager()
         st.rerun()
 
