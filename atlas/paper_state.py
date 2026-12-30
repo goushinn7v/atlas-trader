@@ -302,8 +302,9 @@ def _validate_restored_account(broker, payload):
             raise ValueError("Persisted idempotency key references a missing fill.")
 
     manager = getattr(broker, "_paper_order_manager", None)
-    if manager is not None:
-        report = manager.reconcile()
+    reconcile = getattr(manager, "reconcile", None) if manager is not None else None
+    if callable(reconcile):
+        report = reconcile()
         if not report["matches"]:
             codes = sorted({issue["code"] for issue in report["issues"]})
             raise ValueError("Persisted order/fill ledgers do not reconcile: " + ", ".join(codes))
