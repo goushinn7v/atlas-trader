@@ -1,0 +1,77 @@
+import pytest
+
+from atlas.models import Asset, AssetClass, OrderRequest, Side
+from atlas.orders import OrderStatus, PaperOrderManager
+from atlas.paper_broker import PaperBroker
+
+
+def make_request(quantity=5):
+    return OrderRequest(
+        asset=Asset(symbol="TEST", asset_class=AssetClass.STOCK, venue="paper"),
+        side=Side.BUY, quantity=quantity, reference_price=100,
+        signal_engine="test", confidence=0.95,
+    )
+
+
+def test_submit_is_idempotent_and_rejects_conflicting_reuse():
+    manager = PaperOrderManager(PaperBroker(slippage_bps=0, fee_rate=0))
+    first = manager.submit(make_request(), "client-1")
+    assert manager.submit(make_request(), "client-1") is first
+    with pytest.raises(ValueError, match="different order"):
+        manager.submit(make_request(quantity=4), "client-1")
+    assert len(manager.list_orders()) == 1
+
+
+def test_partial_fill_then_filled_tracks_weighted_average_and_remaining():
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    order = manager.submit(make_request(), "client-2")
+    assert order.status == OrderStatus.SUBMITTED
+    manager.apply_fill("client-2", 2, 100)
+    assert order.status == OrderStatus.PARTIALLY_FILLED
+    assert order.filled_quantity == 2
+    assert order.remaining_quantity == 3
+    manager.apply_fill("client-2", 3, 110)
+    assert order.status == OrderStatus.FILLED
+    assert order.filled_quantity == 5
+    assert order.remaining_quantity == 0
+    assert order.average_fill_price == pytest.approx(106)
+    assert len(broker.fills) == 2
+
+
+def test_invalid_fill_and_terminal_transition_are_blocked():
+    manager = PaperOrderManager(PaperBroker())
+    order = manager.submit(make_request(), "client-3")
+    with pytest.raises(ValueError, match="no greater"):
+        manager.apply_fill("client-3", 6)
+    manager.apply_fill("client-3", 5)
+    assert order.status == OrderStatus.FILLED
+    with pytest.raises(ValueError, match="Cannot fill"):
+        manager.apply_fill("client-3", 1)
+    with pytest.raises(ValueError, match="Cannot cancel"):
+        manager.request_cancel("client-3")
+
+
+def test_cancel_requires_pending_confirmation_and_preserves_partial_fill():
+    manager = PaperOrderManager(PaperBroker(slippage_bps=0, fee_rate=0))
+    order = manager.submit(make_request(), "client-4")
+    manager.apply_fill("client-4", 1)
+    manager.request_cancel("client-4")
+    assert order.status == OrderStatus.CANCEL_PENDING
+    assert order.remaining_quantity == 4
+    manager.confirm_cancel("client-4")
+    assert order.status == OrderStatus.CANCELLED
+    with pytest.raises(ValueError, match="awaiting cancellation"):
+        manager.confirm_cancel("client-4")
+
+
+def test_reject_expire_and_unknown_order():
+    manager = PaperOrderManager(PaperBroker())
+    manager.submit(make_request(), "reject-me")
+    rejected = manager.reject("reject-me", "paper risk check failed")
+    assert rejected.status == OrderStatus.REJECTED
+    assert rejected.reject_reason == "paper risk check failed"
+    manager.submit(make_request(), "expire-me")
+    assert manager.expire("expire-me").status == OrderStatus.EXPIRED
+    with pytest.raises(KeyError, match="Unknown"):
+        manager.get("missing")
