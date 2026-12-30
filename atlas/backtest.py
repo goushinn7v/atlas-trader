@@ -13,6 +13,8 @@ class BacktestResult:
     trades: int
     win_rate_pct: float
     fees_paid: float
+    buy_hold_return_pct: float
+    excess_return_pct: float
     equity_curve: list[dict]
     trades_log: list[dict]
 
@@ -76,10 +78,17 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         peak = max(peak, point["equity"])
         if peak > 0:
             max_dd = max(max_dd, (peak - point["equity"]) / peak)
+    # Buy-and-hold benchmark uses the same starting cash and one entry/exit fee+slippage.
+    bh_buy = px[0] * (1 + slip)
+    bh_qty = initial_cash / (bh_buy * (1 + fee_rate))
+    bh_sell = px[-1] * (1 - slip)
+    bh_final = bh_qty * bh_sell * (1 - fee_rate)
+    bh_return = (bh_final / initial_cash - 1) * 100
+    strategy_return = (final_equity / initial_cash - 1) * 100
     return BacktestResult(float(initial_cash), final_equity,
-        (final_equity / initial_cash - 1) * 100, max_dd * 100,
+        strategy_return, max_dd * 100,
         len(closed_pnls), (sum(p > 0 for p in closed_pnls) / len(closed_pnls) * 100) if closed_pnls else 0.0,
-        fees, curve, log)
+        fees, bh_return, strategy_return - bh_return, curve, log)
 
 
 def make_demo_prices(n: int = 240) -> tuple[list[str], list[float]]:
