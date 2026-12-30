@@ -28,3 +28,21 @@ def test_holdout_fraction_and_dates_are_validated():
     bad_dates[2] = bad_dates[1]
     with pytest.raises(ValueError, match="不能为空或重复"):
         robust_sma_holdout(prices, bad_dates)
+
+
+
+def test_changing_only_untouched_holdout_does_not_change_selected_parameters():
+    dates, prices = make_demo_prices(360)
+    baseline = robust_sma_holdout(
+        prices, dates, holdout_fraction=0.2,
+        fast_windows=(3, 5), slow_windows=(15, 20),
+    )
+    changed = prices[:]
+    split = int(len(changed) * 0.8)
+    changed[split:] = [value * (1.0 + 0.0001 * i) for i, value in enumerate(changed[split:])]
+    altered = robust_sma_holdout(
+        changed, dates, holdout_fraction=0.2,
+        fast_windows=(3, 5), slow_windows=(15, 20),
+    )
+    assert baseline["selected"]["fast_window"] == altered["selected"]["fast_window"]
+    assert baseline["selected"]["slow_window"] == altered["selected"]["slow_window"]
