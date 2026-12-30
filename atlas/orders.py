@@ -289,9 +289,14 @@ class PaperOrderManager:
             # corrupt/orphaned order fills. All other unreferenced fills still fail.
             demo_fill_ids = {
                 fill.order_id
+                for fill in broker_fills
+                if getattr(fill.asset, "venue", None) == "demo"
+            }
+            demo_fill_ids.update(
+                fill.order_id
                 for key, fill in self.broker._idempotency_keys.items()
                 if isinstance(key, str) and key.startswith("demo:")
-            }
+            )
             for fill_id in broker_by_id:
                 if fill_id not in referenced and fill_id not in demo_fill_ids:
                     issues.append({"code": "unmatched_broker_fill", "fill_id": fill_id})
