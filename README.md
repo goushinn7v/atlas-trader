@@ -39,3 +39,12 @@ Free apps can sleep after inactivity; in-memory paper state may reset after rest
 
 ## Limitations / next steps
 QuantConnect LEAN is the selected future backtesting foundation but is not embedded yet. Real stock/crypto feeds, order-book depth, on-chain whale data, cross-venue executable depth, fee schedules, and historical backtesting adapters are not implemented. This MVP only validates signal/risk/paper plumbing using synthetic demo quotes. Never connect live credentials to this starter.
+
+
+## v0.2.1 paper-risk hardening
+
+- Added a daily mark-to-market loss circuit breaker (default: 2% of start-of-day equity).
+- When tripped, new buy orders are blocked while sell orders remain permitted to reduce exposure.
+- Added broker-level idempotency keys and stable keys for synthetic demo signals, preventing repeat demo runs from duplicating the same fills.
+- The Streamlit cloud dashboard keeps the risk manager in session state and displays rejected orders / circuit-breaker status.
+- These controls are paper-trading safeguards only; they are not a substitute for exchange-side risk controls and have not been validated for live execution.
