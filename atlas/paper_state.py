@@ -88,6 +88,61 @@ def _remote_save(payload):
     return True
 
 
+
+def healthcheck():
+    """Verify Supabase write/read/delete using an isolated health-check row."""
+    import uuid
+
+    url, key = _supabase_config()
+    if not (url and key):
+        raise RuntimeError("未检测到 Supabase URL 或 Secret key。")
+
+    test_id = "__healthcheck__"
+    token = uuid.uuid4().hex
+    endpoint = f"{url}/rest/v1/atlas_paper_state"
+    headers = _headers(key)
+    test_state = {"healthcheck_token": token, "purpose": "connection_test"}
+    try:
+        write = requests.post(
+            f"{endpoint}?on_conflict=account_id",
+            json={"account_id": test_id, "state": test_state},
+            headers=headers, timeout=TIMEOUT,
+        )
+        write.raise_for_status()
+        read = requests.get(
+            endpoint,
+            params={"account_id": f"eq.{test_id}", "select": "state", "limit": "1"},
+            headers=headers, timeout=TIMEOUT,
+        )
+        read.raise_for_status()
+        rows = read.json()
+        if not rows or rows[0].get("state", {}).get("healthcheck_token") != token:
+            raise RuntimeError("云端写入已返回成功，但读取校验内容不一致。")
+        return True
+    except requests.HTTPError as exc:
+        response = exc.response
+        detail = ""
+        if response is not None:
+            try:
+                body = response.json()
+                detail = str(body.get("message") or body.get("hint") or body.get("code") or "")
+            except Exception:
+                pass
+        detail = " ".join(detail.split())[:240]
+        status = response.status_code if response is not None else "未知"
+        raise RuntimeError(f"Supabase 自检失败（HTTP {status}）" + (f"：{detail}" if detail else "")) from exc
+    finally:
+        try:
+            requests.delete(
+                endpoint,
+                params={"account_id": f"eq.{test_id}"},
+                headers={**headers, "Prefer": "return=minimal"},
+                timeout=TIMEOUT,
+            ).raise_for_status()
+        except Exception:
+            pass
+
+
 def _serialize(broker, demo_run_completed):
     return {
         "version": 2,
