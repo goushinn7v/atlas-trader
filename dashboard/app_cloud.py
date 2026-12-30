@@ -36,7 +36,7 @@ def build_risk_manager():
 
 st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
-st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY · build ledger-fix-r2")
+st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY · build market-fallback-r1")
 
 try:
     # Import the module as a whole and reload it to avoid stale attributes
