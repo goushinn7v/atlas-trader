@@ -57,7 +57,7 @@ def fetch_stooq_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
 
 
 def fetch_yahoo_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
-    """Fallback public daily candles from Yahoo Finance chart endpoint; no account/API key."""
+    """Fetch public daily candles from Yahoo's alternate chart hosts; no account/API key."""
     ticker = symbol.strip().upper()
     if not re.fullmatch(r"[A-Z0-9.-]{1,20}", ticker):
         raise ValueError("股票代码格式不正确。")
@@ -65,14 +65,28 @@ def fetch_yahoo_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
         raise ValueError("开始日期不能晚于结束日期。")
     period1 = int(datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc).timestamp())
     period2 = int(datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).timestamp())
-    response = requests.get(
-        f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
-        params={"period1": period1, "period2": period2, "interval": "1d", "events": "history"},
-        headers={"User-Agent": USER_AGENT},
-        timeout=TIMEOUT,
-    )
-    response.raise_for_status()
-    payload = response.json()
+    params = {"period1": period1, "period2": period2, "interval": "1d", "events": "history"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+        "Accept": "application/json,text/plain,*/*",
+        "Referer": "https://finance.yahoo.com/",
+    }
+    errors = []
+    payload = None
+    # query2 is a separate public chart host and can remain reachable when query1 is rate-limited.
+    for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+        try:
+            response = requests.get(
+                f"https://{host}/v8/finance/chart/{ticker}",
+                params=params, headers=headers, timeout=TIMEOUT,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except (requests.RequestException, ValueError) as exc:
+            errors.append(f"{host}: {exc}")
+    if payload is None:
+        raise ValueError("Yahoo Finance 两个公共行情入口均不可用（" + "；".join(errors) + "）。")
     chart = payload.get("chart", {}) if isinstance(payload, dict) else {}
     if chart.get("error"):
         raise ValueError(f"Yahoo Finance 返回错误：{chart['error']}")
@@ -97,7 +111,7 @@ def fetch_yahoo_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
         raise ValueError("Yahoo Finance 返回日期顺序异常或重复。")
     if not frame["close"].map(lambda x: pd.notna(x) and float(x) < float("inf") and float(x) > 0).all():
         raise ValueError("Yahoo Finance 返回了无效收盘价。")
-    frame.attrs["source"] = "Yahoo Finance 公共历史行情（Stooq 备用源）"
+    frame.attrs["source"] = "Yahoo Finance 公共历史行情（备用入口）"
     return frame.reset_index(drop=True)
 
 def fetch_binance_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
