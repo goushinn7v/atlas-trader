@@ -123,6 +123,26 @@ c1.metric("账户权益", f"{broker.portfolio().equity:,.2f}")
 c2.metric("可用现金", f"{broker.portfolio().cash:,.2f}")
 c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 
+st.subheader("账户备份")
+st.caption("导出当前模拟账户完整 JSON 快照，包含现金、持仓、成交记录和演示运行锁；不会包含 Supabase 密钥。")
+st.download_button(
+    "下载模拟账户 JSON 备份",
+    data=paper_state.export_state(broker, st.session_state.demo_run_completed),
+    file_name="atlas_trader_paper_backup.json",
+    mime="application/json",
+    use_container_width=True,
+)
+
+with st.expander("当前模拟风控参数", expanded=False):
+    st.write({
+        "单笔交易名义金额上限": f"{st.session_state.risk_manager.config.max_trade_notional:,.2f}",
+        "总持仓敞口上限": f"{st.session_state.risk_manager.config.max_gross_exposure:,.2f}",
+        "最大持仓标的数": st.session_state.risk_manager.config.max_open_positions,
+        "每日亏损上限": f"{st.session_state.risk_manager.config.max_daily_loss_pct:.1%}",
+        "最低信号置信度": f"{st.session_state.risk_manager.config.min_confidence:.0%}",
+    })
+    st.caption("当前配置：单笔金额、总敞口、持仓数量与每日亏损熔断均由风控模块执行；达到每日亏损上限后禁止新增买入。")
+
 left, right = st.columns(2)
 with left:
     if st.button("运行一轮六引擎分析", type="primary", use_container_width=True, disabled=st.session_state.demo_run_completed):
