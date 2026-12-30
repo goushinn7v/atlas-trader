@@ -58,3 +58,43 @@ QuantConnect LEAN is the selected future backtesting foundation but is not embed
 - Binance's current unfinished UTC daily candle is excluded. The adapters validate symbol syntax, returned columns, positive prices, duplicate dates, and minimum history length.
 - Data may be incomplete, delayed, unavailable, subject to provider terms/rate limits, and is not a consolidated or guaranteed institutional-grade feed. Stooq coverage is provider-dependent; Binance spot prices represent Binance only.
 - Backtests remain paper research only. Results are not investment advice or evidence of future performance. No live trading path is included.
+
+
+## Durable paper-account storage (free-tier setup)
+
+Streamlit Community Cloud's local filesystem (including `/tmp`) is ephemeral.
+Without a remote database, the dashboard explicitly warns that paper-account
+history may be lost after a container restart or redeploy. For durable storage,
+configure a Supabase project (its free tier may be sufficient for a personal,
+low-volume paper account; provider limits can change).
+
+1. In Supabase SQL Editor, run:
+
+```sql
+create table if not exists public.paper_accounts (
+  account_id text primary key,
+  state jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.paper_accounts enable row level security;
+```
+
+2. In Streamlit Community Cloud, open this app's **Settings → Secrets** and add
+   the project URL and the **service_role** key (never put this key in GitHub,
+   source code, screenshots, or a public issue):
+
+```toml
+ATLAS_SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
+ATLAS_SUPABASE_SERVICE_ROLE_KEY = "YOUR_SUPABASE_SERVICE_ROLE_KEY"
+```
+
+3. Save Secrets and reboot the app. The dashboard should show
+   **账户存储：Supabase 云端持久化已配置**. If it still shows a warning, do not
+   assume account data is durable. Check the Streamlit logs and Supabase table.
+
+The app uses a single personal paper-account row named `default`. The
+service-role key has elevated database permissions and must remain private.
+Supabase free-tier availability, quotas, inactivity policies, and terms may
+change. This is simulated account state only; it does not connect to a broker
+or exchange and cannot place live orders. Existing local temporary files are
+not automatically recoverable if their container has already been replaced.
