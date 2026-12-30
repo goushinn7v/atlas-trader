@@ -59,6 +59,7 @@ def test_order_lifecycle_persists_with_paper_account(tmp_path, monkeypatch):
     assert order.filled_quantity == 2
     assert order.remaining_quantity == 3
     assert len(order.fills) == 1
+    assert [event["event_type"] for event in order.audit_events] == ["submitted", "fill_applied"]
     assert restored.cash == 9800
 
 
@@ -82,5 +83,6 @@ def test_order_retry_after_restart_returns_existing_order_without_duplicate_fill
     same = restored_manager.submit(request, "restart-order")
     assert same.status == OrderStatus.PARTIALLY_FILLED
     assert same.filled_quantity == 1
+    assert [event["event_type"] for event in same.audit_events] == ["submitted", "fill_applied"]
     assert len(restored.fills) == 1
     assert restored.cash == 9900
