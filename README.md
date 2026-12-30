@@ -71,12 +71,12 @@ low-volume paper account; provider limits can change).
 1. In Supabase SQL Editor, run:
 
 ```sql
-create table if not exists public.paper_accounts (
+create table if not exists public.atlas_paper_state (
   account_id text primary key,
   state jsonb not null,
   updated_at timestamptz not null default now()
 );
-alter table public.paper_accounts enable row level security;
+alter table public.atlas_paper_state enable row level security;
 ```
 
 2. In Streamlit Community Cloud, open this app's **Settings → Secrets** and add
