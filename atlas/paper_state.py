@@ -235,7 +235,13 @@ def account_integrity_report(broker, demo_run_completed: bool = False):
                         order_qty += fill.quantity
                     if abs(order_qty - order.filled_quantity) > 1e-9:
                         issues.append("filled_quantity_mismatch")
-                if any(fill_id not in referenced for fill_id in broker_by_id):
+                legacy_demo_ids = {
+                    fill.order_id for fill in broker.fills
+                    if getattr(fill.asset, "venue", None) == "demo"
+                    or fill.asset.symbol in {"DEMO_STOCK", "DEMO_COIN"}
+                }
+                if any(fill_id not in referenced and fill_id not in legacy_demo_ids
+                       for fill_id in broker_by_id):
                     issues.append("unmatched_broker_fill")
                 reconciliation = {"matches": not issues, "issues": [{"code": code} for code in issues]}
             except Exception as exc:
@@ -266,6 +272,7 @@ def account_integrity_report(broker, demo_run_completed: bool = False):
                         "area": "未匹配成交详情",
                         "fill_id": fill.order_id,
                         "symbol": fill.asset.symbol,
+                        "venue": getattr(fill.asset, "venue", "unknown"),
                         "asset_class": fill.asset.asset_class.value,
                         "side": fill.side.value,
                         "quantity": fill.quantity,
