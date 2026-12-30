@@ -14,7 +14,7 @@ from atlas.backtest import run_sma_backtest, make_demo_prices
 import inspect
 from datetime import date, timedelta
 from atlas.market_data import fetch_historical_daily
-from atlas.research import walk_forward_sma, fee_sensitivity
+from atlas.research import walk_forward_sma, fee_sensitivity, compare_strategies
 
 
 def build_risk_manager():
@@ -368,5 +368,24 @@ if st.session_state.get("backtest_prices") is not None:
         fee_rows = st.session_state.get("fee_sensitivity_result")
         if fee_rows:
             st.dataframe(pd.DataFrame(fee_rows), use_container_width=True, hide_index=True)
+
+    with st.expander("多策略对照（全样本描述性比较）", expanded=False):
+        st.caption("比较固定参数的 SMA 组合与买入持有基准。全样本排名不等于样本外表现；买入持有的回撤和夏普暂不显示，避免指标口径不一致。")
+        if st.button("运行多策略对照", use_container_width=True):
+            try:
+                comparison = compare_strategies(
+                    st.session_state.backtest_prices, st.session_state.backtest_dates,
+                    initial_cash=research_params["initial_cash"],
+                    parameter_pairs=((3, 15), (5, 20), (8, 30), (10, 40)),
+                    fee_rate=research_params["fee_rate"],
+                    slippage_bps=research_params["slippage_bps"],
+                    periods_per_year=research_params["periods_per_year"])
+                st.session_state.strategy_comparison_result = comparison
+            except Exception as exc:
+                st.error(f"多策略对照未能运行：{exc}")
+        comparison = st.session_state.get("strategy_comparison_result")
+        if comparison:
+            st.dataframe(pd.DataFrame(comparison["rows"]), use_container_width=True, hide_index=True)
+            st.caption(comparison["note"])
 
 st.caption("历史数据来自第三方免费公开接口，可能延迟、缺失或受服务条款/访问限制影响。美股 Stooq 和 Binance 日线仅供研究；Binance 数据不代表所有交易所价格。免费部署版可能休眠。PAPER ONLY，不连接真实账户或执行实盘订单。")
