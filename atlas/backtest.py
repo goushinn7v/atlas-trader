@@ -33,8 +33,17 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError(f"Need at least slow_window + 2 prices ({slow_window + 2}).")
     if any(not math.isfinite(x) or x <= 0 for x in px):
         raise ValueError("Prices must be finite positive numbers.")
+    numeric_inputs = {
+        "initial_cash": initial_cash,
+        "fee_rate": fee_rate,
+        "slippage_bps": slippage_bps,
+    }
+    if any(not math.isfinite(float(value)) for value in numeric_inputs.values()):
+        raise ValueError("Initial cash, fee rate, and slippage must be finite numbers.")
     if initial_cash <= 0 or fee_rate < 0 or slippage_bps < 0:
         raise ValueError("Cash must be positive; fee and slippage cannot be negative.")
+    if slippage_bps >= 10000:
+        raise ValueError("Slippage must be below 10000 basis points to keep sell prices positive.")
     labels = list(dates) if dates is not None else [str(i) for i in range(len(px))]
     if len(labels) != len(px):
         raise ValueError("Dates and prices must have equal lengths.")
