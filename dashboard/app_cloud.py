@@ -527,4 +527,51 @@ if st.session_state.get("backtest_prices") is not None:
             st.dataframe(pd.DataFrame(comparison["rows"]), use_container_width=True, hide_index=True)
             st.caption(comparison["note"])
 
+
+    with st.expander("稳健均线选择 + 现金基准 + 未触碰留出验证", expanded=True):
+        st.caption("末段留出数据完全不参与均线选择；参数只在前段训练数据的三个连续验证块中按稳健评分选择。现金年化收益率是可编辑假设，不代表实时存款/国债报价。")
+        hc1, hc2 = st.columns(2)
+        holdout_pct = hc1.slider("最终未触碰留出比例（%）", 10, 40, 20, 5, key="robust_holdout_pct")
+        cash_yield = hc2.number_input("现金基准年化收益率（%）", min_value=0.0, max_value=20.0, value=3.5, step=0.25, key="robust_cash_yield")
+        if st.button("运行稳健选择与全新留出验证", use_container_width=True, key="run_robust_holdout"):
+            try:
+                from atlas.robust_research import robust_sma_holdout
+                robust_result = robust_sma_holdout(
+                    st.session_state.backtest_prices,
+                    st.session_state.backtest_dates,
+                    initial_cash=research_params["initial_cash"],
+                    holdout_fraction=holdout_pct / 100,
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=research_params["fee_rate"],
+                    slippage_bps=research_params["slippage_bps"],
+                    periods_per_year=research_params["periods_per_year"],
+                )
+                st.session_state.robust_holdout_result = robust_result
+                st.session_state.robust_holdout_result_version = "robust-holdout-r1"
+            except Exception as exc:
+                st.error(f"稳健留出验证未能运行：{exc}")
+        robust = st.session_state.get("robust_holdout_result")
+        if robust and st.session_state.get("robust_holdout_result_version") == "robust-holdout-r1":
+            st.write(f"参数选择区间截至：{robust['train_end_date']}；完全未触碰测试区间：{robust['holdout_start_date']} 至 {robust['holdout_end_date']}（{robust['holdout_bars']} 根）")
+            st.write(f"选中参数：SMA {robust['selected']['fast_window']}/{robust['selected']['slow_window']}；稳健评分：{robust['selected']['robust_score']:.3f}")
+            bm = st.columns(3)
+            bm[0].metric("留出集策略收益", f"{robust['holdout_strategy_return_pct']:.2f}%")
+            bm[1].metric("现金基准收益", f"{robust['cash_return_pct']:.2f}%")
+            bm[2].metric("相对现金超额", f"{robust['strategy_excess_vs_cash_pct']:+.2f} 个百分点")
+            bm2 = st.columns(3)
+            bm2[0].metric("同期买入持有", f"{robust['buy_hold_return_pct']:.2f}%")
+            bm2[1].metric("策略最大回撤", f"{robust['holdout_max_drawdown_pct']:.2f}%")
+            bm2[2].metric("策略夏普比率", f"{robust['holdout_sharpe_ratio']:.2f}")
+            st.subheader("不同市场阶段")
+            st.dataframe(pd.DataFrame(robust["regime_performance"]).rename(columns={
+                "regime": "市场阶段", "bars": "样本根数",
+                "strategy_return_pct": "策略阶段收益(%)",
+                "mean_bar_return_pct": "平均单根收益(%)",
+            }), use_container_width=True, hide_index=True)
+            st.subheader("训练区间内的参数稳健性评分")
+            st.dataframe(pd.DataFrame(robust["candidate_scores"]), use_container_width=True, hide_index=True)
+            st.caption(robust["methodology"])
+            st.caption(f"留出集交易 {robust['holdout_trades']} 轮；手续费 {robust['holdout_fees_paid']:.2f}；滑点 {robust['holdout_slippage_paid']:.2f}。现金收益按 {robust['cash_annual_yield_pct']:.2f}% 年化假设、{research_params['periods_per_year']} 个周期/年复利估算。")
+            st.download_button("下载稳健选择与留出验证 JSON", data=__import__("json").dumps(robust, ensure_ascii=False, indent=2), file_name="atlas_robust_holdout_report.json", mime="application/json", use_container_width=True)
+
 st.caption("历史数据来自第三方免费公开接口，可能延迟、缺失或受服务条款/访问限制影响。美股 Stooq 和 Binance 日线仅供研究；Binance 数据不代表所有交易所价格。免费部署版可能休眠。PAPER ONLY，不连接真实账户或执行实盘订单。")
