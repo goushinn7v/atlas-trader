@@ -188,7 +188,7 @@ def compare_strategies(
         "max_drawdown_pct": None,
         "sharpe_ratio": None,
         "trades": 0,
-        "fees_paid": benchmark.fees_paid * 0 + initial_cash * (fee_rate),
+        "fees_paid": initial_cash * fee_rate / (1 + fee_rate),
     })
     return {
         "rows": sorted(rows, key=lambda row: row["total_return_pct"], reverse=True),
