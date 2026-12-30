@@ -35,3 +35,9 @@ def test_fee_sensitivity_reuses_same_strategy_parameters():
     assert [row["fee_rate_pct"] for row in rows] == [0.0, 0.1, 0.5]
     assert rows[0]["fees_paid"] == 0
     assert rows[-1]["total_return_pct"] <= rows[0]["total_return_pct"]
+
+
+def test_walk_forward_rejects_overlapping_test_windows():
+    dates, prices = make_demo_prices(240)
+    with pytest.raises(ValueError, match="avoid overlapping"):
+        walk_forward_sma(prices, dates, train_size=100, test_size=40, step_size=20)
