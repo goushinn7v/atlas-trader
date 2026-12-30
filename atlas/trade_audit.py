@@ -47,11 +47,14 @@ def audit_sma_execution(
         slow = sum(px[i-slow_window:i]) / slow_window
         expected.append((labels[i], "BUY" if fast > slow else "SELL"))
 
+    # A forced end-of-test liquidation is an accounting close, not a fresh SMA signal.
     observed = [(row["date"], row["side"]) for row in result.trades_log]
     expected_actions = {(day, side) for day, side in expected}
     timing_mismatches = [
-        {"date": day, "side": side, "reason": "成交动作与前序收盘价生成的信号不一致"}
-        for day, side in observed if (day, side) not in expected_actions
+        {"date": row["date"], "side": row["side"], "reason": "成交动作与前序收盘价生成的信号不一致"}
+        for row in result.trades_log
+        if not row.get("forced_liquidation", False)
+        and (row["date"], row["side"]) not in expected_actions
     ]
 
     completed = []
