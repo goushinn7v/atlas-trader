@@ -36,12 +36,20 @@ st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
 st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY")
 
+from atlas.paper_state import load_state, save_state
+
 if "broker" not in st.session_state:
-    st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
+    restored_broker, restored_demo_done = load_state(
+        lambda **kwargs: PaperBroker(**kwargs)
+    )
+    st.session_state.broker = restored_broker
+    st.session_state.demo_run_completed = restored_demo_done
 if "last_result" not in st.session_state:
     st.session_state.last_result = None
 if "demo_run_completed" not in st.session_state:
     st.session_state.demo_run_completed = False
+if "reset_requested" not in st.session_state:
+    st.session_state.reset_requested = False
 if "risk_manager" not in st.session_state:
     st.session_state.risk_manager = build_risk_manager()
 if "backtest_result" not in st.session_state:
@@ -65,14 +73,27 @@ with left:
         else:
             st.session_state.last_result = run_demo(broker)
         st.session_state.demo_run_completed = True
+        save_state(broker, True)
         st.rerun()
 with right:
-    if st.button("重置模拟账户", use_container_width=True):
-        st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
-        st.session_state.last_result = None
-        st.session_state.demo_run_completed = False
-        st.session_state.risk_manager = build_risk_manager()
-        st.rerun()
+    if st.button("申请重置模拟账户", use_container_width=True):
+        st.session_state.reset_requested = True
+if st.session_state.reset_requested:
+    st.warning("确认后将清空当前模拟账户的现金变化、持仓、成交记录和演示运行锁。此操作不可撤销。")
+    confirm_col, cancel_col = st.columns(2)
+    with confirm_col:
+        if st.button("确认清空并重置", type="primary", use_container_width=True):
+            st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
+            st.session_state.last_result = None
+            st.session_state.demo_run_completed = False
+            st.session_state.reset_requested = False
+            st.session_state.risk_manager = build_risk_manager()
+            save_state(st.session_state.broker, False)
+            st.rerun()
+    with cancel_col:
+        if st.button("取消", use_container_width=True):
+            st.session_state.reset_requested = False
+            st.rerun()
 
 result = st.session_state.last_result
 if result:
