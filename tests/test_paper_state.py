@@ -1,0 +1,34 @@
+import json
+from atlas.models import Asset, AssetClass, Side, OrderRequest
+from atlas.paper_broker import PaperBroker
+from atlas.paper_state import load_state, save_state
+
+
+def test_paper_state_round_trip_and_run_lock(tmp_path, monkeypatch):
+    state_file = tmp_path / "paper.json"
+    monkeypatch.setattr("atlas.paper_state.STATE_PATH", state_file)
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    asset = Asset(symbol="PERSIST", asset_class=AssetClass.STOCK, venue="paper")
+    order = OrderRequest(asset=asset, side=Side.BUY, quantity=2,
+                         reference_price=100, signal_engine="test", confidence=0.9)
+    fill = broker.execute(order, idempotency_key="one-run")
+    save_state(broker, True)
+
+    restored, run_done = load_state(lambda **kw: PaperBroker(**kw))
+    assert run_done is True
+    assert restored.cash == 9800
+    assert restored.positions["stock:PERSIST"].quantity == 2
+    assert len(restored.fills) == 1
+    try:
+        restored.execute(order, idempotency_key="one-run")
+    except ValueError as exc:
+        assert "Duplicate order" in str(exc)
+    else:
+        raise AssertionError("persisted idempotency key did not block duplicate")
+
+    save_state(PaperBroker(starting_cash=10000), False)
+    reset_broker, reset_done = load_state(lambda **kw: PaperBroker(**kw))
+    assert reset_done is False
+    assert reset_broker.cash == 10000
+    assert not reset_broker.positions
+    assert not reset_broker.fills
