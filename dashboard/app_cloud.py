@@ -54,7 +54,12 @@ c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 left, right = st.columns(2)
 with left:
     if st.button("运行一轮六引擎分析", type="primary", use_container_width=True):
-        st.session_state.last_result = run_demo(broker, st.session_state.risk_manager)
+        # Support both older and newer run_demo signatures during cloud rollouts.
+        demo_params = inspect.signature(run_demo).parameters
+        if len(demo_params) >= 2:
+            st.session_state.last_result = run_demo(broker, st.session_state.risk_manager)
+        else:
+            st.session_state.last_result = run_demo(broker)
         st.rerun()
 with right:
     if st.button("重置模拟账户", use_container_width=True):
