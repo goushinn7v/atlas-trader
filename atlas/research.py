@@ -142,6 +142,76 @@ def walk_forward_sma(
         start += step
     if not folds:
         raise ValueError("Not enough observations for one complete train + test fold.")
+    continuous_oos = None
+    if step == test_size:
+        cash, qty = float(initial_cash), 0.0
+        continuous_fees = 0.0
+        continuous_slippage = 0.0
+        continuous_buys = 0
+        continuous_sells = 0
+        continuous_log = []
+        for fold in folds:
+            test_start, test_end = fold.test_start, fold.test_end + 1
+            fast, slow = fold.selected_fast_window, fold.selected_slow_window
+            for i in range(test_start, test_end):
+                if i - test_start < slow:
+                    continue
+                fast_avg = sum(px[i-fast:i]) / fast
+                slow_avg = sum(px[i-slow:i]) / slow
+                price = px[i]
+                if fast_avg > slow_avg and qty == 0:
+                    fill = price * (1 + slippage_bps / 10000)
+                    qty = cash / (fill * (1 + fee_rate))
+                    notional = qty * fill
+                    fee = notional * fee_rate
+                    continuous_slippage += qty * (fill - price)
+                    continuous_fees += fee
+                    cash -= notional + fee
+                    continuous_buys += 1
+                    continuous_log.append({"date": labels[i], "side": "BUY", "price": fill})
+                elif fast_avg <= slow_avg and qty > 0:
+                    fill = price * (1 - slippage_bps / 10000)
+                    notional = qty * fill
+                    fee = notional * fee_rate
+                    continuous_slippage += qty * (price - fill)
+                    continuous_fees += fee
+                    cash += notional - fee
+                    qty = 0.0
+                    continuous_sells += 1
+                    continuous_log.append({"date": labels[i], "side": "SELL", "price": fill})
+        if qty > 0:
+            price = px[folds[-1].test_end]
+            fill = price * (1 - slippage_bps / 10000)
+            notional = qty * fill
+            fee = notional * fee_rate
+            continuous_slippage += qty * (price - fill)
+            continuous_fees += fee
+            cash += notional - fee
+            qty = 0.0
+            continuous_sells += 1
+            continuous_log.append({"date": labels[folds[-1].test_end], "side": "FORCED_SELL", "price": fill})
+        continuous_final = cash
+        first_oos = folds[0].test_start
+        last_oos = folds[-1].test_end
+        slip = slippage_bps / 10000
+        bh_buy = px[first_oos] * (1 + slip)
+        bh_qty = initial_cash / (bh_buy * (1 + fee_rate))
+        bh_sell = px[last_oos] * (1 - slip)
+        bh_final = bh_qty * bh_sell * (1 - fee_rate)
+        continuous_oos = {
+            "final_equity": continuous_final,
+            "return_pct": (continuous_final / initial_cash - 1) * 100,
+            "buy_count": continuous_buys,
+            "sell_count": continuous_sells,
+            "fees_paid": continuous_fees,
+            "slippage_paid": continuous_slippage,
+            "total_costs": continuous_fees + continuous_slippage,
+            "buy_hold_final_equity": bh_final,
+            "buy_hold_return_pct": (bh_final / initial_cash - 1) * 100,
+            "excess_return_pct": (continuous_final / initial_cash - bh_final / initial_cash) * 100,
+            "forced_liquidated": True,
+            "trades_log": continuous_log,
+        }
     compounded = 1.0
     contribution_rows = []
     for fold in folds:
@@ -165,6 +235,7 @@ def walk_forward_sma(
             "forced_exit_slippage_paid": sum(f.forced_exit_slippage_paid for f in folds),
             "forced_exit_realized_pnl": sum(f.forced_exit_realized_pnl for f in folds),
         },
+        "continuous_oos": continuous_oos,
         "fold_count": len(folds),
         "compounded_oos_return_pct": (compounded - 1) * 100,
         "mean_oos_return_pct": sum(f.test_return_pct for f in folds) / len(folds),
