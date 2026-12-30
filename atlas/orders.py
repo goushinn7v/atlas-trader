@@ -58,6 +58,7 @@ class PaperOrderManager:
 
     def _commit(self, client_order_id: str, mutation):
         """Apply one state transition and persist it; roll back memory on failure."""
+        order_refs_before = dict(self._orders)
         orders_before = deepcopy(self._orders)
         broker_before = {
             "cash": self.broker.cash,
@@ -67,7 +68,13 @@ class PaperOrderManager:
             "idempotency_keys": deepcopy(self.broker._idempotency_keys),
         }
         def rollback():
-            self._orders = orders_before
+            restored_orders = {}
+            for key, original in order_refs_before.items():
+                snapshot = orders_before[key]
+                original.__dict__.clear()
+                original.__dict__.update(deepcopy(snapshot.__dict__))
+                restored_orders[key] = original
+            self._orders = restored_orders
             self.broker.cash = broker_before["cash"]
             self.broker.positions = broker_before["positions"]
             self.broker.realized_pnl = broker_before["realized_pnl"]
