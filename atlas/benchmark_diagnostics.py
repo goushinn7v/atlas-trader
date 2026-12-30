@@ -55,14 +55,14 @@ def benchmark_regime_diagnostics(
     cash_daily = []
     strategy_daily = []
     previous_strategy_equity = float(initial_cash)
+    daily_cash_rate = (1 + cash_annual_yield_pct / 100) ** (1 / periods_per_year) - 1
     for i, point in enumerate(strategy.equity_curve):
         equity = float(point["equity"])
         strategy_daily.append(equity / previous_strategy_equity - 1)
         previous_strategy_equity = equity
-        cash_daily.append((1 + cash_annual_yield_pct / 100) ** (1 / periods_per_year) - 1)
+        cash_daily.append(0.0 if i == 0 else daily_cash_rate)
         buy_hold_daily.append(hold_px[i] / hold_px[i - 1] - 1 if i else 0.0)
 
-    # Apply the same entry and exit friction as the headline buy/hold figure.
     buy_hold_return = ((hold_px[-1] * buy_exit_factor / buy_entry) - 1) * 100
     cash_return = ((1 + cash_annual_yield_pct / 100) ** ((len(hold_px) - 1) / periods_per_year) - 1) * 100
 
@@ -101,9 +101,7 @@ def benchmark_regime_diagnostics(
         })
 
     scores = sorted(candidate_scores or [], key=lambda x: x.get("robust_score", float("-inf")), reverse=True)
-    selected_blocks = []
-    if scores:
-        selected_blocks = list(scores[0].get("validation_block_returns_pct", []))
+    selected_blocks = list(scores[0].get("validation_block_returns_pct", [])) if scores else []
     cost_drag_pct = (strategy.fees_paid + strategy.slippage_paid) / initial_cash * 100
     return {
         "parameters": {"fast_window": fast_window, "slow_window": slow_window},
