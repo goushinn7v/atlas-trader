@@ -95,6 +95,27 @@ if _persist["durable"]:
             st.success("云端读写自检通过：测试记录已写入、读取并清理。模拟账户数据未改动。")
         except Exception as exc:
             st.error(f"云端读写自检失败：{exc}")
+    if st.button("核对模拟账户云端存档（只读）"):
+        try:
+            check = paper_state.verify_account_state(
+                broker, st.session_state.demo_run_completed
+            )
+            if not check["exists"]:
+                st.error("Supabase 中暂未找到 default 模拟账户存档。")
+            elif check["matches"]:
+                st.success("模拟账户云端存档与当前账户完全一致。")
+                st.caption(
+                    f"云端更新时间：{check['updated_at'] or '数据库未提供'} · "
+                    f"持仓：{check['remote_positions']} 项 · 成交：{check['remote_fills']} 笔"
+                )
+            else:
+                st.warning("云端存档与当前页面账户存在差异。此次检查只读，未修改任何数据。")
+                st.caption(
+                    f"云端更新时间：{check['updated_at'] or '数据库未提供'} · "
+                    f"云端持仓：{check['remote_positions']} 项 · 云端成交：{check['remote_fills']} 笔"
+                )
+        except Exception as exc:
+            st.error(f"模拟账户存档核对失败：{exc}")
 else:
     st.error("账户存储尚未持久化：" + _persist["message"])
 c1, c2, c3 = st.columns(3)
