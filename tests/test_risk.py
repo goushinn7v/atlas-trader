@@ -132,3 +132,41 @@ def test_daily_loss_circuit_breaker_resets_on_next_session_day():
     allowed, _ = risk.approve(make_order(), next_day, date(2026, 12, 31))
     assert allowed is True
     assert risk.circuit_breaker_tripped is False
+
+
+
+def test_sell_reduces_projected_gross_exposure_instead_of_increasing_it():
+    held_asset = Asset(symbol="TEST", asset_class=AssetClass.STOCK, venue="paper")
+    held = Position(asset=held_asset, quantity=10, average_price=100, market_price=100)
+    risk = RiskManager(RiskConfig(
+        max_trade_notional=2_000, max_gross_exposure=1_000, min_confidence=0.2
+    ))
+    portfolio = make_portfolio(cash=0, positions={"stock:TEST": held}, equity=1_000)
+    approved, reason = risk.approve(
+        make_order(symbol="TEST", quantity=5, price=100, side=Side.SELL),
+        portfolio, TODAY
+    )
+    assert approved is True
+    assert reason == "Approved for paper execution."
+
+
+def test_sell_cannot_exceed_held_position():
+    held_asset = Asset(symbol="TEST", asset_class=AssetClass.STOCK, venue="paper")
+    held = Position(asset=held_asset, quantity=2, average_price=100, market_price=100)
+    risk = RiskManager(RiskConfig(min_confidence=0.2))
+    portfolio = make_portfolio(cash=0, positions={"stock:TEST": held}, equity=200)
+    approved, reason = risk.approve(
+        make_order(symbol="TEST", quantity=3, price=100, side=Side.SELL),
+        portfolio, TODAY
+    )
+    assert approved is False
+    assert "available position" in reason
+
+
+def test_risk_rejects_non_finite_order_values():
+    risk = RiskManager(RiskConfig(min_confidence=0.2))
+    approved, reason = risk.approve(
+        make_order(quantity=float("nan")), make_portfolio(), TODAY
+    )
+    assert approved is False
+    assert "non-finite" in reason
