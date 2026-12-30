@@ -14,6 +14,7 @@ from atlas.backtest import run_sma_backtest, make_demo_prices
 import inspect
 from datetime import date, timedelta
 from atlas.market_data import fetch_historical_daily
+from atlas.research import walk_forward_sma, fee_sensitivity
 
 
 def build_risk_manager():
@@ -268,6 +269,14 @@ if st.button("运行策略回测", type="primary", use_container_width=True):
             fee_rate=float(fee_pct) / 100, slippage_bps=float(slippage),
             periods_per_year=int(periods_per_year))
         st.session_state.backtest_data_label = data_label
+        st.session_state.backtest_prices = list(bt_prices)
+        st.session_state.backtest_dates = list(bt_dates)
+        st.session_state.backtest_research_params = {
+            "initial_cash": float(initial_cash),
+            "fee_rate": float(fee_pct) / 100,
+            "slippage_bps": float(slippage),
+            "periods_per_year": int(periods_per_year),
+        }
     except Exception as exc:
         st.error(f"回测未能运行：{exc}")
 
@@ -307,5 +316,57 @@ if st.session_state.backtest_result is not None:
     st.download_button("下载回测权益曲线 CSV",
         pd.DataFrame(bt.equity_curve).to_csv(index=False).encode("utf-8-sig"),
         file_name="atlas_backtest_equity.csv", mime="text/csv", use_container_width=True)
+
+if st.session_state.get("backtest_prices") is not None:
+    st.divider()
+    st.header("样本外验证与成本敏感性 · PAPER RESEARCH")
+    st.caption("滚动窗口内只用训练段选择均线参数，再在后续测试段独立评估；手续费敏感性固定策略参数，仅改变单边手续费。")
+    research_params = st.session_state.backtest_research_params
+    with st.expander("滚动样本外验证", expanded=False):
+        wf1, wf2, wf3 = st.columns(3)
+        total_bars = len(st.session_state.backtest_prices)
+        train_default = min(180, max(60, total_bars - 60))
+        train_size = wf1.number_input("训练窗口长度（根）", min_value=60, max_value=max(60, total_bars-22), value=train_default, step=20, key="wf_train")
+        test_default = min(60, max(22, total_bars-int(train_size)))
+        test_size = wf2.number_input("测试窗口长度（根）", min_value=22, max_value=max(22, total_bars-60), value=test_default, step=10, key="wf_test")
+        step_size = wf3.number_input("滚动步长（根）", min_value=1, max_value=int(test_size), value=int(test_size), step=1, key="wf_step")
+        if st.button("运行滚动样本外验证", use_container_width=True):
+            try:
+                wf = walk_forward_sma(
+                    st.session_state.backtest_prices, st.session_state.backtest_dates,
+                    initial_cash=research_params["initial_cash"],
+                    train_size=int(train_size), test_size=int(test_size), step_size=int(step_size),
+                    fee_rate=research_params["fee_rate"],
+                    slippage_bps=research_params["slippage_bps"],
+                    periods_per_year=research_params["periods_per_year"])
+                st.session_state.walk_forward_result = wf
+            except Exception as exc:
+                st.error(f"样本外验证未能运行：{exc}")
+        wf = st.session_state.get("walk_forward_result")
+        if wf:
+            m1, m2, m3 = st.columns(3)
+            m1.metric("测试折数", str(wf["fold_count"]))
+            m2.metric("累计样本外收益", f"{wf['compounded_oos_return_pct']:.2f}%")
+            m3.metric("盈利测试折", f"{wf['positive_oos_folds']} / {wf['fold_count']}")
+            st.dataframe(pd.DataFrame(wf["folds"]), use_container_width=True, hide_index=True)
+            st.caption(wf["methodology"])
+
+    with st.expander("手续费敏感性分析", expanded=False):
+        fee_values = st.multiselect("测试单边手续费（%）", [0.0, 0.025, 0.05, 0.1, 0.2, 0.5], default=[0.0, 0.05, 0.1, 0.2, 0.5], key="fee_sensitivity_values")
+        if st.button("运行手续费敏感性分析", use_container_width=True, disabled=not fee_values):
+            try:
+                rows = fee_sensitivity(
+                    st.session_state.backtest_prices, st.session_state.backtest_dates,
+                    fast_window=int(fast_window), slow_window=int(slow_window),
+                    fee_rates=[v / 100 for v in fee_values],
+                    initial_cash=research_params["initial_cash"],
+                    slippage_bps=research_params["slippage_bps"],
+                    periods_per_year=research_params["periods_per_year"])
+                st.session_state.fee_sensitivity_result = rows
+            except Exception as exc:
+                st.error(f"手续费敏感性分析未能运行：{exc}")
+        fee_rows = st.session_state.get("fee_sensitivity_result")
+        if fee_rows:
+            st.dataframe(pd.DataFrame(fee_rows), use_container_width=True, hide_index=True)
 
 st.caption("历史数据来自第三方免费公开接口，可能延迟、缺失或受服务条款/访问限制影响。美股 Stooq 和 Binance 日线仅供研究；Binance 数据不代表所有交易所价格。免费部署版可能休眠。PAPER ONLY，不连接真实账户或执行实盘订单。")
