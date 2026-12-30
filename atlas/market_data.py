@@ -38,8 +38,13 @@ def fetch_stooq_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     frame = frame.rename(columns={"Date": "date", "Close": "close"})
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
     frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
-    frame = frame.dropna(subset=["date", "close"]).sort_values("date")
+    if frame[["date", "close"]].isna().any().any():
+        raise ValueError("Stooq 行情包含无效日期或收盘价，已停止回测。")
+    if not frame["close"].map(lambda x: pd.notna(x) and float(x) < float("inf") and float(x) > 0).all():
+        raise ValueError("Stooq 行情包含非正数或非有限收盘价，已停止回测。")
     frame = frame[(frame["date"].dt.date >= start) & (frame["date"].dt.date <= end)]
+    if not frame["date"].is_monotonic_increasing:
+        raise ValueError("Stooq 返回日期未按时间递增排列，已停止回测。")
     if frame["date"].duplicated().any():
         raise ValueError("Stooq 返回了重复交易日期，已停止回测。")
     if len(frame) < 25:
@@ -91,7 +96,11 @@ def fetch_binance_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     ])
     frame["date"] = pd.to_datetime(frame["open_time"], unit="ms", utc=True).dt.strftime("%Y-%m-%d")
     frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
-    frame = frame[["date", "close"]].dropna().sort_values("date")
+    frame = frame[["date", "close"]]
+    if frame["close"].isna().any() or not frame["close"].map(lambda x: pd.notna(x) and float(x) < float("inf") and float(x) > 0).all():
+        raise ValueError("Binance 行情包含无效、非正数或非有限收盘价，已停止回测。")
+    if not frame["date"].is_monotonic_increasing:
+        raise ValueError("Binance 返回日期未按时间递增排列，已停止回测。")
     if frame["date"].duplicated().any():
         raise ValueError("Binance 返回了重复日线，已停止回测。")
     frame = frame[(frame["date"] >= start.isoformat()) & (frame["date"] <= end.isoformat())]
