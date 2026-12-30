@@ -207,7 +207,38 @@ def account_integrity_report(broker, demo_run_completed: bool = False):
 
     manager = getattr(broker, "_paper_order_manager", None)
     if manager is not None:
-        reconciliation = manager.reconcile()
+        reconcile = getattr(manager, "reconcile", None)
+        if callable(reconcile):
+            reconciliation = reconcile()
+        else:
+            # Streamlit Cloud can temporarily retain an older imported class
+            # while paper_state.py has already hot-reloaded. Use a compatible,
+            # read-only ledger comparison rather than crashing the whole app.
+            broker_by_id = {fill.order_id: fill for fill in broker.fills}
+            referenced = {}
+            issues = []
+            try:
+                orders = manager.list_orders()
+                for order in orders:
+                    order_qty = 0.0
+                    for fill in order.fills:
+                        if fill.order_id in referenced:
+                            issues.append("fill_referenced_by_multiple_orders")
+                        referenced[fill.order_id] = order.client_order_id
+                        other = broker_by_id.get(fill.order_id)
+                        if other is None:
+                            issues.append("order_fill_missing_from_broker")
+                        elif other.model_dump(mode="json") != fill.model_dump(mode="json"):
+                            issues.append("order_broker_fill_mismatch")
+                        order_qty += fill.quantity
+                    if abs(order_qty - order.filled_quantity) > 1e-9:
+                        issues.append("filled_quantity_mismatch")
+                if any(fill_id not in referenced for fill_id in broker_by_id):
+                    issues.append("unmatched_broker_fill")
+                reconciliation = {"matches": not issues, "issues": [{"code": code} for code in issues]}
+            except Exception as exc:
+                reconciliation = {"matches": False, "issues": [{"code": f"legacy_reconcile_unavailable: {type(exc).__name__}"}]}
+
         checks.append({
             "check": "订单与成交账本",
             "passed": reconciliation["matches"],
