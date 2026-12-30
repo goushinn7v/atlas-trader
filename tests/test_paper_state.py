@@ -176,3 +176,17 @@ def test_account_integrity_report_blocks_inconsistent_account():
     report = account_integrity_report(broker)
     assert report["passed"] is False
     assert report["checks"][0]["passed"] is False
+
+
+def test_account_integrity_report_supports_stale_manager_without_reconcile():
+    from atlas.paper_state import account_integrity_report
+
+    class LegacyManager:
+        def list_orders(self):
+            return []
+
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    broker._paper_order_manager = LegacyManager()
+    report = account_integrity_report(broker)
+    assert report["passed"] is True
+    assert report["checks"][1]["passed"] is True
