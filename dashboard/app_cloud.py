@@ -1,8 +1,6 @@
 import sys
 from pathlib import Path
 
-# Streamlit Cloud may launch this file with dashboard/ as the import root.
-# Add the repository root so the sibling atlas/ package is always importable.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -12,6 +10,7 @@ import pandas as pd
 from atlas.paper_broker import PaperBroker
 from atlas.demo import run_demo
 from atlas.risk import RiskManager, RiskConfig
+from atlas.backtest import run_sma_backtest, make_demo_prices
 
 st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
@@ -25,17 +24,17 @@ if "risk_manager" not in st.session_state:
     st.session_state.risk_manager = RiskManager(RiskConfig(
         max_trade_notional=500, max_gross_exposure=5000, max_open_positions=5,
         min_confidence=0.20, max_daily_loss_pct=0.02))
+if "backtest_result" not in st.session_state:
+    st.session_state.backtest_result = None
 
 broker = st.session_state.broker
-
-st.warning("当前使用合成演示行情，不是实时市场数据。所有订单均为模拟订单，不会连接券商或交易所。")
-
+st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
 c1, c2, c3 = st.columns(3)
 c1.metric("账户权益", f"{broker.portfolio().equity:,.2f}")
 c2.metric("可用现金", f"{broker.portfolio().cash:,.2f}")
 c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 
-left, right = st.columns([1, 1])
+left, right = st.columns(2)
 with left:
     if st.button("运行一轮六引擎分析", type="primary", use_container_width=True):
         st.session_state.last_result = run_demo(broker, st.session_state.risk_manager)
@@ -54,41 +53,89 @@ if result:
     st.subheader("信号引擎")
     rows = []
     for name in ["order_flow", "momentum", "volatility", "whale_flow", "arbitrage"]:
-        count = sum(1 for s in result["signals"] if s.engine == name)
-        rows.append({"引擎": name, "本轮信号数": count, "状态": "已运行"})
+        rows.append({"引擎": name, "本轮信号数": sum(1 for s in result["signals"] if s.engine == name), "状态": "已运行"})
     rows.append({"引擎": "signal_router", "本轮信号数": len(result["approved"]), "状态": "已运行"})
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-
     st.subheader("本轮信号")
-    sig_rows = [{
+    st.dataframe(pd.DataFrame([{
         "引擎": s.engine, "资产": s.asset.symbol, "市场": s.asset.asset_class.value,
         "方向": s.side.value, "置信度": round(s.confidence, 3),
         "强度": round(s.strength, 3), "理由": s.rationale
-    } for s in result["signals"]]
-    st.dataframe(pd.DataFrame(sig_rows), use_container_width=True, hide_index=True)
-
+    } for s in result["signals"]]), use_container_width=True, hide_index=True)
     st.subheader("风控与订单拦截")
     st.write({"每日亏损熔断": "已触发" if result.get("circuit_breaker_tripped") else "未触发",
               "被拒绝订单数": len(result.get("rejected", []))})
     if result.get("rejected"):
         st.dataframe(pd.DataFrame(result["rejected"]), use_container_width=True, hide_index=True)
-
     st.subheader("模拟成交")
-    fill_rows = [{
+    st.dataframe(pd.DataFrame([{
         "订单": f.order_id[:8], "资产": f.asset.symbol, "方向": f.side.value,
         "数量": f.quantity, "成交价": f.price, "手续费": f.fee, "模式": f.mode
-    } for f in broker.fills]
-    st.dataframe(pd.DataFrame(fill_rows), use_container_width=True, hide_index=True)
+    } for f in broker.fills]), use_container_width=True, hide_index=True)
 
 portfolio = broker.portfolio()
 st.subheader("当前持仓")
-pos_rows = [{
-    "资产": p.asset.symbol, "类别": p.asset.asset_class.value,
-    "数量": p.quantity, "均价": p.average_price, "演示标记价格": p.market_price
-} for p in portfolio.positions]
+pos_rows = [{"资产": p.asset.symbol, "类别": p.asset.asset_class.value,
+             "数量": p.quantity, "均价": p.average_price, "演示标记价格": p.market_price}
+            for p in portfolio.positions]
 if pos_rows:
     st.dataframe(pd.DataFrame(pos_rows), use_container_width=True, hide_index=True)
 else:
     st.info("暂无持仓。点击“运行一轮六引擎分析”开始模拟。")
 
-st.caption("免费部署版说明：Streamlit Community Cloud 在应用长时间无人访问时会休眠；应用重启后，内存中的模拟账户可能重置。此版本不适合 7×24 小时运行。")
+st.divider()
+st.header("策略回测 · PAPER RESEARCH")
+st.caption("默认使用确定性合成价格序列，仅验证回测流程，不是历史行情。也可上传包含 date、close 两列的 CSV。")
+with st.expander("回测参数", expanded=True):
+    a, b, c = st.columns(3)
+    initial_cash = a.number_input("初始资金", min_value=100.0, value=10000.0, step=1000.0, key="bt_cash")
+    fast_window = b.number_input("快速均线窗口", min_value=2, max_value=50, value=5, step=1, key="bt_fast")
+    slow_window = c.number_input("慢速均线窗口", min_value=3, max_value=200, value=20, step=1, key="bt_slow")
+    d, e = st.columns(2)
+    fee_pct = d.number_input("单边手续费（%）", min_value=0.0, max_value=2.0, value=0.10, step=0.01, key="bt_fee")
+    slippage = e.number_input("单边滑点（基点）", min_value=0.0, max_value=200.0, value=5.0, step=1.0, key="bt_slip")
+    uploaded = st.file_uploader("可选：上传 CSV（date,close）", type=["csv"], key="bt_csv")
+
+if st.button("运行策略回测", type="primary", use_container_width=True):
+    try:
+        if uploaded is not None:
+            raw = pd.read_csv(uploaded)
+            if not {"date", "close"}.issubset(raw.columns):
+                raise ValueError("CSV 必须包含 date 和 close 两列。")
+            bt_dates = raw["date"].astype(str).tolist()
+            bt_prices = pd.to_numeric(raw["close"], errors="raise").tolist()
+            data_label = "用户上传 CSV"
+        else:
+            bt_dates, bt_prices = make_demo_prices(240)
+            data_label = "合成演示数据（非真实行情）"
+        st.session_state.backtest_result = run_sma_backtest(
+            bt_prices, bt_dates, initial_cash=float(initial_cash),
+            fast_window=int(fast_window), slow_window=int(slow_window),
+            fee_rate=float(fee_pct) / 100, slippage_bps=float(slippage))
+        st.session_state.backtest_data_label = data_label
+    except Exception as exc:
+        st.error(f"回测未能运行：{exc}")
+
+if st.session_state.backtest_result is not None:
+    bt = st.session_state.backtest_result
+    st.caption(f"数据来源：{st.session_state.backtest_data_label}")
+    x, y, z = st.columns(3)
+    x.metric("总收益率", f"{bt.total_return_pct:.2f}%")
+    y.metric("最大回撤", f"{bt.max_drawdown_pct:.2f}%")
+    z.metric("最终权益", f"{bt.final_equity:,.2f}")
+    x, y, z = st.columns(3)
+    x.metric("已完成交易轮次", str(bt.trades))
+    y.metric("胜率", f"{bt.win_rate_pct:.1f}%")
+    z.metric("累计手续费", f"{bt.fees_paid:,.2f}")
+    st.subheader("权益曲线")
+    st.line_chart(pd.DataFrame(bt.equity_curve).set_index("date")[["equity"]], use_container_width=True)
+    st.subheader("交易明细")
+    if bt.trades_log:
+        st.dataframe(pd.DataFrame(bt.trades_log), use_container_width=True, hide_index=True)
+    else:
+        st.info("该参数和数据组合没有产生交易。")
+    st.download_button("下载回测权益曲线 CSV",
+        pd.DataFrame(bt.equity_curve).to_csv(index=False).encode("utf-8-sig"),
+        file_name="atlas_backtest_equity.csv", mime="text/csv", use_container_width=True)
+
+st.caption("免费部署版可能因长时间无人访问而休眠，重启后内存中的模拟账户可能重置；不适合 7×24 小时运行。")
