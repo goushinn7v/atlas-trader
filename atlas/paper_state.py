@@ -11,7 +11,6 @@ from pathlib import Path
 
 import requests
 import streamlit as st
-from atlas.models import Fill, Position
 
 STATE_PATH = Path(os.environ.get("ATLAS_PAPER_STATE_PATH", "/tmp/atlas_trader_paper_state.json"))
 ACCOUNT_ID = "default"
@@ -85,6 +84,8 @@ def _serialize(broker, demo_run_completed):
 
 
 def _restore(payload, broker_factory):
+    # Import models lazily to avoid package initialization cycles in cloud reloads.
+    from atlas.models import Fill, Position
     if payload.get("version") not in (1, 2):
         raise ValueError("Unsupported paper state version")
     broker = broker_factory(
