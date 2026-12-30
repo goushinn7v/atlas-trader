@@ -97,7 +97,7 @@ def benchmark_regime_diagnostics(
             "strategy_return_pct": compound([strategy_daily[i] for i in indices]),
             "cash_return_pct": compound([cash_daily[i] for i in indices]),
             "buy_hold_price_return_pct": compound([buy_hold_daily[i] for i in indices]),
-            "interpretation": "按该阶段出现的日收益单独复合；不是阶段间连续持仓收益。",
+            "interpretation": "按该阶段出现的日收益独立复合（逐阶段单独计算）；不是阶段间连续持仓收益。",
         })
 
     scores = sorted(candidate_scores or [], key=lambda x: x.get("robust_score", float("-inf")), reverse=True)
