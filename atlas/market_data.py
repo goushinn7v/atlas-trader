@@ -55,6 +55,51 @@ def fetch_stooq_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     return frame[["date", "close"]].reset_index(drop=True)
 
 
+
+def fetch_yahoo_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
+    """Fallback public daily candles from Yahoo Finance chart endpoint; no account/API key."""
+    ticker = symbol.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9.\\-]{1,20}", ticker):
+        raise ValueError("股票代码格式不正确。")
+    if start > end:
+        raise ValueError("开始日期不能晚于结束日期。")
+    period1 = int(datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc).timestamp())
+    period2 = int(datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).timestamp())
+    response = requests.get(
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
+        params={"period1": period1, "period2": period2, "interval": "1d", "events": "history"},
+        headers={"User-Agent": USER_AGENT},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    chart = payload.get("chart", {}) if isinstance(payload, dict) else {}
+    if chart.get("error"):
+        raise ValueError(f"Yahoo Finance 返回错误：{chart['error']}")
+    results = chart.get("result") or []
+    if not results:
+        raise ValueError("Yahoo Finance 没有返回该股票的历史日线。")
+    item = results[0]
+    timestamps = item.get("timestamp") or []
+    quote = ((item.get("indicators") or {}).get("quote") or [{}])[0]
+    closes = quote.get("close") or []
+    if not timestamps or len(timestamps) != len(closes):
+        raise ValueError("Yahoo Finance 返回的日期与收盘价数据不完整。")
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(timestamps, unit="s", utc=True).strftime("%Y-%m-%d"),
+        "close": pd.to_numeric(closes, errors="coerce"),
+    })
+    frame = frame.dropna(subset=["close"])
+    frame = frame[(frame["date"] >= start.isoformat()) & (frame["date"] <= end.isoformat())]
+    if len(frame) < 25:
+        raise ValueError(f"Yahoo Finance 有效日线只有 {len(frame)} 根，至少需要 25 根。")
+    if not frame["date"].is_monotonic_increasing or frame["date"].duplicated().any():
+        raise ValueError("Yahoo Finance 返回日期顺序异常或重复。")
+    if not frame["close"].map(lambda x: pd.notna(x) and float(x) < float("inf") and float(x) > 0).all():
+        raise ValueError("Yahoo Finance 返回了无效收盘价。")
+    frame.attrs["source"] = "Yahoo Finance 公共历史行情（Stooq 备用源）"
+    return frame.reset_index(drop=True)
+
 def fetch_binance_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     """Fetch public Binance spot daily klines; API key/account is not used."""
     pair = symbol.strip().upper()
@@ -116,7 +161,19 @@ def fetch_binance_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
 
 def fetch_historical_daily(market: str, symbol: str, start: date, end: date) -> pd.DataFrame:
     if market == "美股（Stooq）":
-        return fetch_stooq_daily(symbol, start, end)
+        try:
+            frame = fetch_stooq_daily(symbol, start, end)
+            frame.attrs["source"] = "Stooq 免费历史行情"
+            return frame
+        except (requests.RequestException, ValueError, pd.errors.ParserError) as stooq_error:
+            try:
+                return fetch_yahoo_daily(symbol, start, end)
+            except Exception as yahoo_error:
+                raise ValueError(
+                    f"Stooq 数据源不可用（{stooq_error}）；备用 Yahoo Finance 也未能获取有效数据（{yahoo_error}）。"
+                ) from yahoo_error
     if market == "加密货币现货（Binance 公共数据）":
-        return fetch_binance_daily(symbol, start, end)
+        frame = fetch_binance_daily(symbol, start, end)
+        frame.attrs["source"] = "Binance 公共历史行情"
+        return frame
     raise ValueError("不支持的市场类型。")
