@@ -103,3 +103,23 @@ def test_failed_persistence_rolls_back_order_and_broker():
     assert manager.list_orders() == []
     assert broker.cash == 10000
     assert broker.fills == []
+
+
+
+def test_order_audit_events_record_each_lifecycle_transition():
+    manager = PaperOrderManager(PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0))
+    order = manager.submit(make_request(), "audit-order")
+    assert [event["event_type"] for event in order.audit_events] == ["submitted"]
+
+    manager.apply_fill("audit-order", 2, 100)
+    manager.request_cancel("audit-order")
+    manager.confirm_cancel("audit-order")
+
+    events = order.audit_events
+    assert [event["event_type"] for event in events] == [
+        "submitted", "fill_applied", "cancel_requested", "cancel_confirmed"
+    ]
+    assert events[1]["details"]["quantity"] == 2
+    assert events[1]["details"]["price"] == 100
+    assert all(event["event_id"] and event["timestamp"] for event in events)
+    assert all(event["status"] for event in events)
