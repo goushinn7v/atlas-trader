@@ -75,6 +75,42 @@ def _remote_load():
     return rows[0]["state"] if rows else None
 
 
+
+def verify_account_state(broker, demo_run_completed: bool):
+    """Read-only comparison of the live paper account with its Supabase snapshot."""
+    url, key = _supabase_config()
+    if not (url and key):
+        raise RuntimeError("未检测到 Supabase URL 或 Secret key。")
+    response = requests.get(
+        f"{url}/rest/v1/atlas_paper_state",
+        params={"account_id": f"eq.{ACCOUNT_ID}", "select": "state,updated_at", "limit": "1"},
+        headers=_headers(key), timeout=TIMEOUT,
+    )
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        detail = ""
+        try:
+            body = response.json()
+            detail = str(body.get("message") or body.get("hint") or body.get("code") or "")
+        except Exception:
+            pass
+        detail = " ".join(detail.split())[:240]
+        raise RuntimeError(f"模拟账户云端读取失败（HTTP {response.status_code}）" + (f"：{detail}" if detail else "")) from exc
+    rows = response.json()
+    if not rows:
+        return {"exists": False, "matches": False, "updated_at": None}
+    remote = rows[0].get("state")
+    current = _serialize(broker, demo_run_completed)
+    return {
+        "exists": True,
+        "matches": remote == current,
+        "updated_at": rows[0].get("updated_at"),
+        "remote_positions": len((remote or {}).get("positions", {})),
+        "remote_fills": len((remote or {}).get("fills", [])),
+    }
+
+
 def _remote_save(payload):
     url, key = _supabase_config()
     if not (url and key):
