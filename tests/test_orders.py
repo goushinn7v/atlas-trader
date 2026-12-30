@@ -75,3 +75,31 @@ def test_reject_expire_and_unknown_order():
     assert manager.expire("expire-me").status == OrderStatus.EXPIRED
     with pytest.raises(KeyError, match="Unknown"):
         manager.get("missing")
+
+
+
+def test_every_order_transition_invokes_persistence_callback():
+    events = []
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker, on_change=lambda changed: events.append(
+        (len(changed.fills), changed.cash)
+    ))
+    manager.submit(make_request(), "auto-save")
+    manager.apply_fill("auto-save", 1)
+    manager.request_cancel("auto-save")
+    manager.confirm_cancel("auto-save")
+    assert len(events) == 4
+    assert events[0][0] == 0
+    assert events[1][0] == 1
+
+
+def test_failed_persistence_rolls_back_order_and_broker():
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker, on_change=lambda _: (_ for _ in ()).throw(
+        OSError("storage unavailable")
+    ))
+    with pytest.raises(RuntimeError, match="已回滚"):
+        manager.submit(make_request(), "not-saved")
+    assert manager.list_orders() == []
+    assert broker.cash == 10000
+    assert broker.fills == []
