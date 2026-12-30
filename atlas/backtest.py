@@ -17,6 +17,7 @@ class BacktestResult:
     average_trade_pnl: float
     profit_factor: float | None
     fees_paid: float
+    slippage_paid: float
     buy_hold_return_pct: float
     excess_return_pct: float
     annualized_return_pct: float
@@ -66,7 +67,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError("Dates must be unique; duplicate observations are not allowed.")
     if any(current <= previous for previous, current in zip(labels, labels[1:])):
         raise ValueError("Dates must be in strictly increasing chronological order.")
-    cash, qty, fees = float(initial_cash), 0.0, 0.0
+    cash, qty, fees, slippage_cost = float(initial_cash), 0.0, 0.0, 0.0
     entry_cost = None
     closed_pnls = []
     log, curve = [], []
@@ -82,6 +83,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                 fill = price * (1 + slip)
                 q = cash / (fill * (1 + fee_rate))
                 notional = q * fill
+                slippage_cost += q * (fill - price)
                 fee = notional * fee_rate
                 cash -= notional + fee
                 qty = q
@@ -92,6 +94,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
             elif not target_long and qty > 0:
                 fill = price * (1 - slip)
                 notional = qty * fill
+                slippage_cost += qty * (price - fill)
                 fee = notional * fee_rate
                 pnl = qty * (fill - entry_cost) - fee
                 cash += notional - fee
@@ -134,7 +137,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         strategy_return, max_dd * 100,
         len(closed_pnls), (len(wins) / len(closed_pnls) * 100) if closed_pnls else 0.0,
         len(wins), len(losses), average_trade_pnl, profit_factor,
-        fees, bh_return, strategy_return - bh_return, annualized_return,
+        fees, slippage_cost, bh_return, strategy_return - bh_return, annualized_return,
         annualized_volatility, sharpe, periods_per_year, curve, log)
 
 
