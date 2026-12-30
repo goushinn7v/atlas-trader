@@ -34,3 +34,29 @@ def test_paper_state_round_trip_and_run_lock(tmp_path, monkeypatch):
     assert reset_broker.cash == 10000
     assert not reset_broker.positions
     assert not reset_broker.fills
+
+
+
+def test_order_lifecycle_persists_with_paper_account(tmp_path, monkeypatch):
+    from atlas.orders import OrderStatus, PaperOrderManager
+
+    state_file = tmp_path / "paper-orders.json"
+    monkeypatch.setattr("atlas.paper_state.STATE_PATH", state_file)
+    monkeypatch.setattr("atlas.paper_state._supabase_config", lambda: ("", ""))
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    asset = Asset(symbol="ORDERSTATE", asset_class=AssetClass.STOCK, venue="paper")
+    request = OrderRequest(asset=asset, side=Side.BUY, quantity=5,
+                           reference_price=100, signal_engine="test", confidence=0.9)
+    manager.submit(request, "persisted-order")
+    manager.apply_fill("persisted-order", 2)
+    save_state(broker, False)
+
+    restored, _ = load_state(lambda **kw: PaperBroker(**kw))
+    restored_manager = restored._paper_order_manager
+    order = restored_manager.get("persisted-order")
+    assert order.status == OrderStatus.PARTIALLY_FILLED
+    assert order.filled_quantity == 2
+    assert order.remaining_quantity == 3
+    assert len(order.fills) == 1
+    assert restored.cash == 9800
