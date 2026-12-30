@@ -37,10 +37,25 @@ st.title("Atlas Trader")
 st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY")
 
 try:
-    from atlas.paper_state import load_state, save_state, storage_status
+    # Import the module as a whole and reload it to avoid stale attributes
+    # after Streamlit hot-reloads a deployment.
+    import importlib
+    paper_state = importlib.import_module("atlas.paper_state")
+    paper_state = importlib.reload(paper_state)
+    load_state = paper_state.load_state
+    save_state = paper_state.save_state
+    storage_status = getattr(
+        paper_state,
+        "storage_status",
+        lambda: {
+            "durable": False,
+            "backend": "临时本地文件",
+            "message": "当前部署未加载到存储状态检查函数；请检查应用部署版本。",
+        },
+    )
 except Exception as exc:
     import traceback
-    st.error("Atlas Trader 启动诊断：持久化模块导入失败")
+    st.error("Atlas Trader 启动诊断：持久化模块加载失败")
     st.code(f"{type(exc).__name__}: {exc}")
     st.code(traceback.format_exc())
     st.stop()
