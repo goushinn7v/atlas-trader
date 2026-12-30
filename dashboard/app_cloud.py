@@ -423,8 +423,17 @@ if st.session_state.get("backtest_prices") is not None:
                 st.error(f"滑点敏感性分析未能运行：{exc}")
         slip_rows = st.session_state.get("slippage_sensitivity_result")
         if slip_rows:
-            st.dataframe(pd.DataFrame(slip_rows), use_container_width=True, hide_index=True)
-            st.caption("滑点按买入和卖出各自单边计入成交价格；手续费保持本次回测设定不变。")
+            slip_display = pd.DataFrame(slip_rows).rename(columns={
+                "slippage_bps_one_way": "单边滑点(bps)",
+                "total_return_pct": "总收益率(%)",
+                "max_drawdown_pct": "最大回撤(%)",
+                "trades": "完成交易轮次",
+                "fees_paid": "手续费",
+                "slippage_paid": "滑点损失",
+                "sharpe_ratio": "夏普比率",
+            })
+            st.dataframe(slip_display, use_container_width=True, hide_index=True)
+            st.caption("手续费按实际成交额计提；滑点损失按成交价相对信号日收盘价的差额单独统计。两者分开显示，不应只看手续费判断交易成本。")
 
     with st.expander("多策略对照（全样本描述性比较）", expanded=False):
         st.caption("比较固定参数的 SMA 组合与买入持有基准。全样本排名不等于样本外表现；买入持有的回撤和夏普暂不显示，避免指标口径不一致。")
