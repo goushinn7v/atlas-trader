@@ -408,7 +408,10 @@ if st.session_state.get("backtest_prices") is not None:
         slip_values = st.multiselect("测试单边滑点（基点）", [0.0, 2.5, 5.0, 10.0, 20.0, 50.0], default=[0.0, 2.5, 5.0, 10.0, 20.0], key="slippage_sensitivity_values")
         if st.button("运行滑点敏感性分析", use_container_width=True, disabled=not slip_values):
             try:
-                # Refresh research module to avoid stale Streamlit module objects after deploy.
+                # Refresh both dependencies in order: research imports run_sma_backtest
+                # from backtest, whose result schema now includes slippage_paid.
+                backtest_module = importlib.import_module("atlas.backtest")
+                importlib.reload(backtest_module)
                 research_module = importlib.import_module("atlas.research")
                 research_module = importlib.reload(research_module)
                 rows = research_module.slippage_sensitivity(
