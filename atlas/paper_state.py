@@ -117,10 +117,14 @@ def load_state(broker_factory):
         payload = _remote_load()
         if payload is not None:
             return _restore(payload, broker_factory)
-        # If remote storage is configured but empty, start one clean account and
-        # immediately persist it; never fall back to a stale local snapshot.
+        # If remote storage is configured but empty, migrate the current local
+        # snapshot first when available; never overwrite it with a fresh account.
         if storage_status()["durable"]:
-            broker, completed = broker_factory(), False
+            if STATE_PATH.exists():
+                payload = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+                broker, completed = _restore(payload, broker_factory)
+            else:
+                broker, completed = broker_factory(), False
             save_state(broker, completed)
             return broker, completed
         if not STATE_PATH.exists():
