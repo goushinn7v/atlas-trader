@@ -36,7 +36,14 @@ st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
 st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY")
 
-from atlas.paper_state import load_state, save_state, storage_status
+try:
+    from atlas.paper_state import load_state, save_state, storage_status
+except Exception as exc:
+    import traceback
+    st.error("Atlas Trader 启动诊断：持久化模块导入失败")
+    st.code(f"{type(exc).__name__}: {exc}")
+    st.code(traceback.format_exc())
+    st.stop()
 
 if "broker" not in st.session_state:
     restored_broker, restored_demo_done = load_state(
