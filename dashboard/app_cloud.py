@@ -383,8 +383,37 @@ if st.session_state.get("backtest_prices") is not None:
             m1.metric("测试折数", str(wf["fold_count"]))
             m2.metric("累计样本外收益", f"{wf['compounded_oos_return_pct']:.2f}%")
             m3.metric("盈利测试折", f"{wf['positive_oos_folds']} / {wf['fold_count']}")
-            st.dataframe(pd.DataFrame(wf["folds"]), use_container_width=True, hide_index=True)
-            st.caption(wf["methodology"])
+            audit = wf["audit"]
+            st.subheader("逐折交易与成本汇总")
+            ac = st.columns(4)
+            ac[0].metric("买入次数", str(audit["buy_count"]))
+            ac[1].metric("卖出次数", str(audit["sell_count"]))
+            ac[2].metric("期末仍持仓折数", str(audit["open_position_folds"]))
+            ac[3].metric("总交易成本", f"{audit['total_costs']:,.2f}")
+            audit_rows = [
+                {"项目": "已实现盈亏（卖出平仓，含交易手续费）", "金额": audit["realized_pnl"]},
+                {"项目": "未实现盈亏（未平仓按期末收盘估值，含买入手续费）", "金额": audit["unrealized_pnl"]},
+                {"项目": "累计手续费", "金额": audit["fees_paid"]},
+                {"项目": "累计滑点损失", "金额": audit["slippage_paid"]},
+                {"项目": "各折独立初始资金口径净盈亏合计", "金额": audit["net_pnl_sum_independent_folds"]},
+                {"项目": "复合收益逐折贡献金额", "金额": audit["compounded_pnl_contribution"]},
+            ]
+            st.dataframe(pd.DataFrame(audit_rows), use_container_width=True, hide_index=True)
+            fold_display = pd.DataFrame(wf["folds"]).rename(columns={
+                "train_start": "训练起始索引", "train_end": "训练结束索引",
+                "test_start": "测试起始索引", "test_end": "测试结束索引",
+                "selected_fast_window": "快速均线", "selected_slow_window": "慢速均线",
+                "train_return_pct": "训练收益(%)", "test_return_pct": "测试收益(%)",
+                "test_max_drawdown_pct": "测试最大回撤(%)", "test_trades": "完成交易轮次",
+                "buy_count": "买入次数", "sell_count": "卖出次数", "open_position": "期末仍持仓",
+                "realized_pnl": "已实现盈亏", "unrealized_pnl": "未实现盈亏",
+                "fees_paid": "手续费", "slippage_paid": "滑点损失", "total_costs": "总成本",
+                "pnl_contribution": "本折净盈亏", "warmup_start": "预热起始索引",
+                "warmup_end": "预热结束索引", "first_tradable_bar": "首个可交易索引",
+                "first_tradable_date": "首个可交易日期"})
+            st.subheader("逐折明细与预热边界核对")
+            st.dataframe(fold_display, use_container_width=True, hide_index=True)
+            st.caption(wf["methodology"] + " 已实现盈亏按卖出成交记录统计；未实现盈亏按未平仓买入价（含买入手续费）与测试期末收盘价估值，不含假设卖出手续费。各折独立使用初始资金，跨折汇总仅供研究，不代表同一账户连续复利交易。")
 
     with st.expander("手续费敏感性分析", expanded=False):
         fee_values = st.multiselect("测试单边手续费（%）", [0.0, 0.025, 0.05, 0.1, 0.2, 0.5], default=[0.0, 0.05, 0.1, 0.2, 0.5], key="fee_sensitivity_values")
