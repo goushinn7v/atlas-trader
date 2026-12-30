@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date
+import math
 from atlas.models import OrderRequest, Portfolio
 
 @dataclass
@@ -39,13 +40,27 @@ class RiskManager:
         # Permit sells to reduce risk, but block new buys after the circuit breaker trips.
         if self._circuit_breaker_tripped and order.side.value == "buy":
             return False, "Daily loss circuit breaker is active; new buys are blocked."
+        numeric_values = (order.quantity, order.reference_price, order.confidence, portfolio.cash, portfolio.equity)
+        if not all(math.isfinite(float(value)) for value in numeric_values):
+            return False, "Order or portfolio contains a non-finite numeric value."
+        if order.quantity <= 0 or order.reference_price <= 0:
+            return False, "Order quantity and reference price must be positive."
         notional = order.quantity * order.reference_price
         if order.confidence < self.config.min_confidence:
             return False, "Confidence below risk threshold."
         if notional > self.config.max_trade_notional:
             return False, "Trade exceeds max_trade_notional."
         gross = sum(abs(p.quantity * p.market_price) for p in portfolio.positions)
-        if gross + notional > self.config.max_gross_exposure:
+        if order.side.value == "sell":
+            held = next((p for p in portfolio.positions
+                         if p.asset.asset_class == order.asset.asset_class
+                         and p.asset.symbol == order.asset.symbol), None)
+            if held is None or order.quantity > held.quantity + 1e-12:
+                return False, "Sell quantity exceeds the available position."
+            projected_gross = gross - min(gross, order.quantity * held.market_price)
+        else:
+            projected_gross = gross + notional
+        if projected_gross > self.config.max_gross_exposure:
             return False, "Trade would exceed max_gross_exposure."
         if order.side.value == "buy" and notional > portfolio.cash:
             return False, "Insufficient paper cash."
