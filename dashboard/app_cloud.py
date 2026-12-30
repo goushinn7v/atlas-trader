@@ -383,11 +383,11 @@ if st.session_state.get("backtest_prices") is not None:
                 if "audit" not in wf or not isinstance(wf.get("audit"), dict):
                     raise RuntimeError("当前研究模块未返回交易审计字段；请稍后重新加载应用。")
                 st.session_state.walk_forward_result = wf
-                st.session_state.walk_forward_result_version = "trade-audit-r1"
+                st.session_state.walk_forward_result_version = "oos-liquidation-r1"
             except Exception as exc:
                 st.error(f"样本外验证未能运行：{exc}")
         wf = st.session_state.get("walk_forward_result")
-        if wf and ("audit" not in wf or st.session_state.get("walk_forward_result_version") != "trade-audit-r1"):
+        if wf and ("audit" not in wf or st.session_state.get("walk_forward_result_version") != "oos-liquidation-r1"):
             st.session_state.pop("walk_forward_result", None)
             st.session_state.pop("walk_forward_result_version", None)
             wf = None
@@ -411,6 +411,9 @@ if st.session_state.get("backtest_prices") is not None:
                 {"项目": "累计滑点损失", "金额": audit["slippage_paid"]},
                 {"项目": "各折独立初始资金口径净盈亏合计", "金额": audit["net_pnl_sum_independent_folds"]},
                 {"项目": "复合收益逐折贡献金额", "金额": audit["compounded_pnl_contribution"]},
+                {"项目": "强制平仓后累计已实现盈亏", "金额": audit["forced_exit_realized_pnl"]},
+                {"项目": "强制平仓手续费", "金额": audit["forced_exit_fees_paid"]},
+                {"项目": "强制平仓滑点损失", "金额": audit["forced_exit_slippage_paid"]},
             ]
             st.dataframe(pd.DataFrame(audit_rows), use_container_width=True, hide_index=True)
             fold_display = pd.DataFrame(wf["folds"]).rename(columns={
@@ -424,10 +427,34 @@ if st.session_state.get("backtest_prices") is not None:
                 "fees_paid": "手续费", "slippage_paid": "滑点损失", "total_costs": "总成本",
                 "pnl_contribution": "本折净盈亏", "warmup_start": "预热起始索引",
                 "warmup_end": "预热结束索引", "first_tradable_bar": "首个可交易索引",
-                "first_tradable_date": "首个可交易日期"})
+                "first_tradable_date": "首个可交易日期",
+                "forced_exit_return_pct": "强制平仓收益(%)",
+                "forced_exit_final_equity": "强制平仓期末权益",
+                "forced_exit_fees_paid": "强制平仓手续费",
+                "forced_exit_slippage_paid": "强制平仓滑点损失",
+                "forced_exit_realized_pnl": "强制平仓已实现盈亏"})
             st.subheader("逐折明细与预热边界核对")
             st.dataframe(fold_display, use_container_width=True, hide_index=True)
-            st.caption(wf["methodology"] + " 已实现盈亏按卖出成交记录统计；未实现盈亏按未平仓买入价（含买入手续费）与测试期末收盘价估值，不含假设卖出手续费。各折独立使用初始资金，跨折汇总仅供研究，不代表同一账户连续复利交易。")
+            st.caption(wf["methodology"] + " 已实现盈亏按卖出成交记录统计；未实现盈亏按未平仓买入价（含买入手续费）与测试期末收盘价估值，不含假设卖出手续费。强制平仓对照在每折最后一根收盘价计入卖出手续费和滑点。")
+            continuous = wf.get("continuous_oos")
+            if continuous is None:
+                st.info("当前滚动步长大于测试窗口，测试折之间存在空档，因此不计算连续账户结果。将滚动步长设为等于测试窗口后重新运行。")
+            else:
+                st.subheader("连续九折账户与同期买入持有对照")
+                cc = st.columns(3)
+                cc[0].metric("连续账户收益", f"{continuous['return_pct']:.2f}%")
+                cc[1].metric("AAPL 买入持有收益", f"{continuous['buy_hold_return_pct']:.2f}%")
+                cc[2].metric("超额收益", f"{continuous['excess_return_pct']:+.2f} 个百分点")
+                st.dataframe(pd.DataFrame([{
+                    "期末权益": continuous["final_equity"],
+                    "买入次数": continuous["buy_count"],
+                    "卖出次数（含期末强平）": continuous["sell_count"],
+                    "手续费": continuous["fees_paid"],
+                    "滑点损失": continuous["slippage_paid"],
+                    "总成本": continuous["total_costs"],
+                    "期末强制平仓": continuous["forced_liquidated"],
+                }]), use_container_width=True, hide_index=True)
+                st.caption("连续账户跨相邻测试折保留现金与持仓；每折边界只更新训练期选出的均线参数。买入持有在首个样本外交易日买入、末日卖出，双方均计入手续费与滑点。")
 
     with st.expander("手续费敏感性分析", expanded=False):
         fee_values = st.multiselect("测试单边手续费（%）", [0.0, 0.025, 0.05, 0.1, 0.2, 0.5], default=[0.0, 0.05, 0.1, 0.2, 0.5], key="fee_sensitivity_values")
