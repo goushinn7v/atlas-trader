@@ -65,3 +65,22 @@ def test_quality_gate_rejects_missing_id_and_negative_sequence():
     gate = MarketDataQualityGate()
     assert gate.accept(make_event("", 1, now), now) == (False, "missing_event_id")
     assert gate.accept(make_event("negative", -1, now), now) == (False, "invalid_sequence")
+
+
+def test_reconnect_requires_snapshot_resync_before_accepting_quotes():
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    gate = MarketDataQualityGate()
+    assert gate.accept(make_event("first", 10, now), now) == (True, "accepted")
+    gate.mark_disconnected()
+    assert gate.accept(make_event("during-outage", 11, now), now) == (False, "resync_required")
+    assert gate.snapshot()["healthy"] is False
+    gate.mark_reconnected(snapshot_sequence=20)
+    assert gate.accept(make_event("resumed", 21, now), now) == (True, "accepted")
+    assert gate.snapshot()["healthy"] is True
+
+
+def test_reconnect_rejects_invalid_snapshot_sequence():
+    import pytest
+    gate = MarketDataQualityGate()
+    with pytest.raises(ValueError, match="non-negative"):
+        gate.mark_reconnected(-1)
