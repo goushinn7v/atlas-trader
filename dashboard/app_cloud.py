@@ -16,7 +16,7 @@ import inspect
 from datetime import date, timedelta
 import importlib
 import atlas.market_data as market_data
-from atlas.research import walk_forward_sma, fee_sensitivity, compare_strategies
+from atlas.research import walk_forward_sma, fee_sensitivity, slippage_sensitivity, compare_strategies
 
 
 def build_risk_manager():
@@ -403,6 +403,25 @@ if st.session_state.get("backtest_prices") is not None:
         fee_rows = st.session_state.get("fee_sensitivity_result")
         if fee_rows:
             st.dataframe(pd.DataFrame(fee_rows), use_container_width=True, hide_index=True)
+
+    with st.expander("滑点敏感性分析", expanded=False):
+        slip_values = st.multiselect("测试单边滑点（基点）", [0.0, 2.5, 5.0, 10.0, 20.0, 50.0], default=[0.0, 2.5, 5.0, 10.0, 20.0], key="slippage_sensitivity_values")
+        if st.button("运行滑点敏感性分析", use_container_width=True, disabled=not slip_values):
+            try:
+                rows = slippage_sensitivity(
+                    st.session_state.backtest_prices, st.session_state.backtest_dates,
+                    fast_window=int(fast_window), slow_window=int(slow_window),
+                    slippage_values_bps=slip_values,
+                    fee_rate=research_params["fee_rate"],
+                    initial_cash=research_params["initial_cash"],
+                    periods_per_year=research_params["periods_per_year"])
+                st.session_state.slippage_sensitivity_result = rows
+            except Exception as exc:
+                st.error(f"滑点敏感性分析未能运行：{exc}")
+        slip_rows = st.session_state.get("slippage_sensitivity_result")
+        if slip_rows:
+            st.dataframe(pd.DataFrame(slip_rows), use_container_width=True, hide_index=True)
+            st.caption("滑点按买入和卖出各自单边计入成交价格；手续费保持本次回测设定不变。")
 
     with st.expander("多策略对照（全样本描述性比较）", expanded=False):
         st.caption("比较固定参数的 SMA 组合与买入持有基准。全样本排名不等于样本外表现；买入持有的回撤和夏普暂不显示，避免指标口径不一致。")
