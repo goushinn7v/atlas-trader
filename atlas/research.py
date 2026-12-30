@@ -224,6 +224,7 @@ def slippage_sensitivity(
             "max_drawdown_pct": result.max_drawdown_pct,
             "trades": result.trades,
             "fees_paid": result.fees_paid,
+            "slippage_paid": result.slippage_paid,
             "sharpe_ratio": result.sharpe_ratio,
         })
     return rows
