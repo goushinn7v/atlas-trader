@@ -32,23 +32,56 @@ class MarketDataQualityGate:
         self.max_age = timedelta(seconds=max_age_seconds)
         self.seen_ids: set[str] = set()
         self.last_sequence: int | None = None
+        self.accepted_count = 0
+        self.rejected_count = 0
+        self.last_rejection: str | None = None
 
     def accept(self, event: MarketEvent, now: datetime | None = None) -> tuple[bool, str]:
         now = now or datetime.now(timezone.utc)
-        if event.event_id in self.seen_ids:
-            return False, "duplicate_event"
-        if self.last_sequence is not None and event.sequence <= self.last_sequence:
-            return False, "out_of_order_event"
+        reason = None
+        if not event.event_id:
+            reason = "missing_event_id"
+        elif event.sequence < 0:
+            reason = "invalid_sequence"
+        elif event.event_id in self.seen_ids:
+            reason = "duplicate_event"
+        elif self.last_sequence is not None and event.sequence <= self.last_sequence:
+            reason = "out_of_order_event"
+        elif self.last_sequence is not None and event.sequence > self.last_sequence + 1:
+            reason = "sequence_gap"
+        if reason:
+            self.rejected_count += 1
+            self.last_rejection = reason
+            return False, reason
         timestamp = event.quote.timestamp
-        if timestamp.tzinfo is None:
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            self.rejected_count += 1
+            self.last_rejection = "timestamp_missing_timezone"
             return False, "timestamp_missing_timezone"
         age = now - timestamp
         if age > self.max_age:
-            return False, "stale_quote"
-        if age < -self.max_age:
-            return False, "future_quote"
-        if event.quote.bid > event.quote.ask:
-            return False, "crossed_market"
+            reason = "stale_quote"
+        elif age < -self.max_age:
+            reason = "future_quote"
+        elif event.quote.bid > event.quote.ask:
+            reason = "crossed_market"
+        elif event.quote.last <= 0 or event.quote.bid <= 0 or event.quote.ask <= 0:
+            reason = "invalid_price"
+        if reason:
+            self.rejected_count += 1
+            self.last_rejection = reason
+            return False, reason
         self.seen_ids.add(event.event_id)
         self.last_sequence = event.sequence
+        self.accepted_count += 1
+        self.last_rejection = None
         return True, "accepted"
+
+    def snapshot(self) -> dict:
+        return {
+            "accepted_count": self.accepted_count,
+            "rejected_count": self.rejected_count,
+            "last_sequence": self.last_sequence,
+            "last_rejection": self.last_rejection,
+            "healthy": self.rejected_count == 0 or self.last_rejection is None,
+        }
