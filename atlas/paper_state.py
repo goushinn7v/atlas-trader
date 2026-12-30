@@ -48,7 +48,7 @@ def _remote_load():
     if not (url and key):
         return None
     response = requests.get(
-        f"{url}/rest/v1/paper_accounts",
+        f"{url}/rest/v1/atlas_paper_state",
         params={"account_id": f"eq.{ACCOUNT_ID}", "select": "state", "limit": "1"},
         headers=_headers(key), timeout=TIMEOUT,
     )
@@ -62,7 +62,7 @@ def _remote_save(payload):
     if not (url and key):
         return False
     response = requests.post(
-        f"{url}/rest/v1/paper_accounts?on_conflict=account_id",
+        f"{url}/rest/v1/atlas_paper_state?on_conflict=account_id",
         json={"account_id": ACCOUNT_ID, "state": payload},
         headers=_headers(key), timeout=TIMEOUT,
     )
