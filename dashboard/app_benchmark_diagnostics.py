@@ -1,0 +1,138 @@
+"""Standalone benchmark and regime diagnostic dashboard. Paper research only."""
+import sys
+from pathlib import Path
+from datetime import date, timedelta
+import json
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import pandas as pd
+import streamlit as st
+
+from atlas.market_data import fetch_historical_daily
+from atlas.robust_research import robust_sma_holdout
+from atlas.cost_sensitivity import fixed_parameter_cost_sensitivity
+from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
+
+st.set_page_config(page_title="Atlas Trader · Benchmark Diagnostics", page_icon="📈", layout="wide")
+st.title("Atlas Trader · 基准与市场阶段诊断")
+st.caption("PAPER ONLY · 公开历史日线 · 不连接券商、不提交订单、不读取或修改模拟账户")
+st.warning("本页是独立研究入口，不覆盖旧版页面或历史报告。留出集只评估，不参与参数选择。")
+
+with st.expander("实验设置", expanded=True):
+    c1, c2, c3 = st.columns(3)
+    symbols_text = c1.text_input("标的（仅 MSFT、SPY）", value="MSFT,SPY")
+    initial_cash = c2.number_input("初始资金", min_value=100.0, value=10000.0, step=1000.0)
+    cash_yield = c3.number_input("现金年化收益率（%）", min_value=0.0, max_value=20.0, value=3.5, step=0.25)
+    c4, c5 = st.columns(2)
+    start_date = c4.date_input("开始日期", value=date(2010, 1, 1))
+    end_date = c5.date_input("结束日期", value=date.today() - timedelta(days=1))
+    c6, c7, c8 = st.columns(3)
+    holdout_pct = c6.slider("留出比例（%）", 10, 40, 20, 5)
+    fee_pct = c7.number_input("单边手续费（%）", min_value=0.0, max_value=2.0, value=0.10, step=0.01)
+    slippage = c8.number_input("单边滑点（基点）", min_value=0.0, max_value=200.0, value=5.0, step=1.0)
+
+st.caption("本轮将同一留出区间内的均线策略、现金和买入持有进行对照；按市场阶段拆分三者日收益；同时展示训练段候选参数的验证块稳定性。")
+if st.button("运行基准与阶段诊断", type="primary", use_container_width=True):
+    try:
+        symbols = list(dict.fromkeys(x.strip().upper() for x in symbols_text.split(",") if x.strip()))
+        if not symbols or any(x not in {"MSFT", "SPY"} for x in symbols):
+            raise ValueError("仅允许 MSFT、SPY。")
+        if start_date >= end_date:
+            raise ValueError("开始日期必须早于结束日期。")
+        payload = {
+            "settings": {
+                "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+                "holdout_fraction": holdout_pct / 100.0, "initial_cash": float(initial_cash),
+                "cash_annual_yield_pct": float(cash_yield),
+                "fee_rate_pct_one_way": float(fee_pct), "slippage_bps_one_way": float(slippage),
+            },
+            "results": {},
+            "paper_only": True,
+        }
+        for symbol in symbols:
+            with st.spinner(f"正在运行 {symbol} 的独立留出诊断…"):
+                raw = fetch_historical_daily("美股（Stooq）", symbol, start_date, end_date)
+                dates = raw["date"].astype(str).tolist()
+                prices = pd.to_numeric(raw["close"], errors="raise").astype(float).tolist()
+                robust = robust_sma_holdout(
+                    prices, dates, initial_cash=float(initial_cash),
+                    holdout_fraction=holdout_pct / 100.0,
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=float(fee_pct) / 100.0, slippage_bps=float(slippage),
+                    periods_per_year=252,
+                )
+                diagnostics = benchmark_regime_diagnostics(
+                    prices, dates,
+                    fast_window=robust["selected"]["fast_window"],
+                    slow_window=robust["selected"]["slow_window"],
+                    initial_cash=float(initial_cash),
+                    holdout_fraction=holdout_pct / 100.0,
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=float(fee_pct) / 100.0, slippage_bps=float(slippage),
+                    periods_per_year=252, candidate_scores=robust["candidate_scores"],
+                )
+                stress = fixed_parameter_cost_sensitivity(
+                    prices, dates, fast_window=robust["selected"]["fast_window"],
+                    slow_window=robust["selected"]["slow_window"],
+                    initial_cash=float(initial_cash), holdout_fraction=holdout_pct / 100.0,
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=float(fee_pct) / 100.0, slippage_bps=float(slippage),
+                    periods_per_year=252,
+                )
+                payload["results"][symbol] = {
+                    "source": raw.attrs.get("source", "数据源未标注"),
+                    "first_date": dates[0], "last_date": dates[-1], "bars": len(prices),
+                    "selected_parameters": robust["selected"],
+                    "benchmark_diagnostics": diagnostics,
+                    "cost_sensitivity": stress,
+                }
+        st.session_state["benchmark_diagnostics_payload"] = payload
+    except Exception as exc:
+        st.error(f"研究未能完成：{type(exc).__name__}: {exc}")
+
+payload = st.session_state.get("benchmark_diagnostics_payload")
+if payload:
+    st.divider()
+    st.subheader("同一留出集：策略 / 现金 / 买入持有")
+    summary = []
+    for symbol, item in payload["results"].items():
+        d = item["benchmark_diagnostics"]
+        o = d["overall"]
+        summary.append({
+            "标的": symbol, "数据源": item["source"],
+            "参数": f'{d["parameters"]["fast_window"]}/{d["parameters"]["slow_window"]}',
+            "留出区间": f'{d["holdout"]["start_date"]} 至 {d["holdout"]["end_date"]}',
+            "策略收益%": round(o["strategy_return_pct"], 2),
+            "现金收益%": round(o["cash_return_pct"], 2),
+            "买入持有%": round(o["buy_hold_return_pct"], 2),
+            "超额现金百分点": round(o["strategy_excess_vs_cash_pct"], 2),
+            "超额买入持有百分点": round(o["strategy_excess_vs_buy_hold_pct"], 2),
+            "最大回撤%": round(o["strategy_max_drawdown_pct"], 2),
+            "夏普": round(o["strategy_sharpe_ratio"], 3),
+            "交易次数": o["trades"],
+            "费用+滑点/初始资金%": round(o["fees_plus_slippage_pct_initial_cash"], 2),
+        })
+    st.dataframe(pd.DataFrame(summary), use_container_width=True, hide_index=True)
+    for symbol, item in payload["results"].items():
+        d = item["benchmark_diagnostics"]
+        st.subheader(f"{symbol} · 市场阶段三方对照")
+        st.dataframe(pd.DataFrame(d["regime_comparison"]), use_container_width=True, hide_index=True)
+        st.caption(d["regime_return_note"])
+        with st.expander(f"{symbol} · 参数稳定性"):
+            st.write({
+                "训练验证块收益": d["parameter_stability"]["selected_validation_block_returns_pct"],
+                "正收益验证块数": d["parameter_stability"]["selected_positive_validation_blocks"],
+                "验证块收益区间": d["parameter_stability"]["selected_validation_block_range_pct"],
+                "候选参数数": d["parameter_stability"]["candidate_count"],
+            })
+            st.dataframe(pd.DataFrame(d["parameter_stability"]["top_candidates"]), use_container_width=True, hide_index=True)
+        with st.expander(f"{symbol} · 固定参数成本压力测试"):
+            st.dataframe(pd.DataFrame(item["cost_sensitivity"]["scenarios"]), use_container_width=True, hide_index=True)
+    st.download_button(
+        "下载完整诊断 JSON", data=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        file_name="atlas_benchmark_regime_diagnostics.json", mime="application/json",
+        use_container_width=True,
+    )
