@@ -52,6 +52,7 @@ class PaperOrderManager:
         self.broker = broker
         self._orders: dict[str, PaperOrder] = {}
         self._lock = RLock()
+        broker._paper_order_manager = self
 
     def submit(self, request: OrderRequest, client_order_id: str) -> PaperOrder:
         if not client_order_id or not client_order_id.strip():
@@ -139,6 +140,44 @@ class PaperOrderManager:
     def list_orders(self) -> list[PaperOrder]:
         with self._lock:
             return list(self._orders.values())
+
+    def export_state(self) -> list[dict]:
+        with self._lock:
+            return [{
+                "client_order_id": o.client_order_id,
+                "request": o.request.model_dump(mode="json"),
+                "status": o.status.value,
+                "broker_order_id": o.broker_order_id,
+                "created_at": o.created_at.isoformat(),
+                "updated_at": o.updated_at.isoformat(),
+                "filled_quantity": o.filled_quantity,
+                "average_fill_price": o.average_fill_price,
+                "reject_reason": o.reject_reason,
+                "fills": [f.model_dump(mode="json") for f in o.fills],
+            } for o in self._orders.values()]
+
+    def restore_state(self, rows: list[dict]) -> None:
+        from datetime import datetime
+        from atlas.models import Fill
+        with self._lock:
+            restored = {}
+            for row in rows:
+                order = PaperOrder(
+                    client_order_id=row["client_order_id"],
+                    request=OrderRequest.model_validate(row["request"]),
+                    status=OrderStatus(row["status"]),
+                    broker_order_id=row.get("broker_order_id"),
+                    created_at=datetime.fromisoformat(row["created_at"]),
+                    updated_at=datetime.fromisoformat(row["updated_at"]),
+                    filled_quantity=float(row.get("filled_quantity", 0)),
+                    average_fill_price=row.get("average_fill_price"),
+                    reject_reason=row.get("reject_reason"),
+                    fills=[Fill.model_validate(f) for f in row.get("fills", [])],
+                )
+                if order.filled_quantity < 0 or order.remaining_quantity < -1e-12:
+                    raise ValueError("Persisted order quantities are invalid.")
+                restored[order.client_order_id] = order
+            self._orders = restored
 
     def _get(self, client_order_id: str) -> PaperOrder:
         try:
