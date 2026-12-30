@@ -6,8 +6,8 @@ from atlas.backtest import run_sma_backtest
 def test_current_bar_price_does_not_change_signal_timing():
     base = [100.0] * 20 + [120.0] * 5 + [121.0, 122.0]
     changed = list(base)
-    changed[25] = 150.0
-    dates = [f"2025-{i + 1:03d}" for i in range(len(base))]
+    changed[22] = 150.0
+    dates = [f"2025-01-{i + 1:03d}" for i in range(len(base))]
 
     a = run_sma_backtest(base, dates, fast_window=5, slow_window=20,
                          fee_rate=0, slippage_bps=0)
@@ -17,7 +17,7 @@ def test_current_bar_price_does_not_change_signal_timing():
     buys_a = [trade["date"] for trade in a.trades_log if trade["side"] == "BUY"]
     buys_b = [trade["date"] for trade in b.trades_log if trade["side"] == "BUY"]
     assert buys_a == buys_b
-    assert buys_a == [dates[25]]
+    assert buys_a == [dates[22]]
 
 
 def test_buy_hold_benchmark_uses_mark_to_market_without_exit_cost():
