@@ -9,9 +9,11 @@ def test_six_engine_demo_runs_in_paper_mode_and_is_idempotent():
     first = run_demo(broker)
 
     assert {signal.engine for signal in first["signals"]} == {
-        "order_flow", "momentum", "volatility", "whale_flow", "arbitrage"
+        "order_flow", "momentum", "volatility", "whale_flow"
     }
     assert first["quotes"]
+    # Arbitrage correctly emits no signal: the demo has one venue per asset.
+    assert "arbitrage" not in {signal.engine for signal in first["signals"]}
     assert all(quote.source == "synthetic-demo" for quote in first["quotes"])
     assert all(fill.mode == "paper" for fill in broker.fills)
     first_fill_count = len(broker.fills)
