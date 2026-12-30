@@ -1,0 +1,135 @@
+"""Walk-forward and transaction-cost robustness tools for paper research."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Iterable
+
+from atlas.backtest import run_sma_backtest
+
+
+@dataclass
+class WalkForwardFold:
+    train_start: int
+    train_end: int
+    test_start: int
+    test_end: int
+    selected_fast_window: int
+    selected_slow_window: int
+    train_return_pct: float
+    test_return_pct: float
+    test_max_drawdown_pct: float
+    test_trades: int
+
+
+def walk_forward_sma(
+    prices: Iterable[float],
+    dates: Iterable[str] | None = None,
+    initial_cash: float = 10_000.0,
+    train_size: int = 180,
+    test_size: int = 60,
+    step_size: int | None = None,
+    fast_windows: Iterable[int] = (3, 5, 8, 10),
+    slow_windows: Iterable[int] = (15, 20, 30, 40),
+    fee_rate: float = 0.001,
+    slippage_bps: float = 5.0,
+    periods_per_year: int = 252,
+) -> dict:
+    """Select SMA parameters on each trailing train window, then test once.
+
+    Each test fold starts with fresh cash. Its first slow_window observations
+    are indicator warm-up bars and are not traded by the SMA backtester.
+    No test-fold prices are used to select that fold's parameters.
+    """
+    px = [float(value) for value in prices]
+    labels = [str(value) for value in dates] if dates is not None else [str(i) for i in range(len(px))]
+    if len(labels) != len(px):
+        raise ValueError("Dates and prices must have equal lengths.")
+    if train_size < 20 or test_size < 22:
+        raise ValueError("Train size must be at least 20 and test size at least 22.")
+    step = test_size if step_size is None else step_size
+    if step <= 0:
+        raise ValueError("Step size must be positive.")
+    fasts = sorted(set(int(x) for x in fast_windows))
+    slows = sorted(set(int(x) for x in slow_windows))
+    candidates = [(f, s) for f in fasts for s in slows if 2 <= f < s and s + 2 <= train_size and s + 2 <= test_size]
+    if not candidates:
+        raise ValueError("No valid fast/slow parameter pairs fit both train and test windows.")
+    # Validate chronological labels and prices consistently with the base backtester.
+    run_sma_backtest(px[:max(22, min(len(px), 22))], labels[:max(22, min(len(px), 22))],
+                     initial_cash=initial_cash, fast_window=2, slow_window=20,
+                     fee_rate=fee_rate, slippage_bps=slippage_bps,
+                     periods_per_year=periods_per_year)
+    folds: list[WalkForwardFold] = []
+    start = 0
+    while start + train_size + test_size <= len(px):
+        train_start, train_end = start, start + train_size
+        test_start, test_end = train_end, train_end + test_size
+        best = None
+        for fast, slow in candidates:
+            result = run_sma_backtest(
+                px[train_start:train_end], labels[train_start:train_end],
+                initial_cash=initial_cash, fast_window=fast, slow_window=slow,
+                fee_rate=fee_rate, slippage_bps=slippage_bps,
+                periods_per_year=periods_per_year,
+            )
+            # Tie-break toward simpler (shorter) parameter pairs deterministically.
+            score = (result.total_return_pct, -slow, -fast)
+            if best is None or score > best[0]:
+                best = (score, fast, slow, result.total_return_pct)
+        _, chosen_fast, chosen_slow, train_return = best
+        test_result = run_sma_backtest(
+            px[test_start:test_end], labels[test_start:test_end],
+            initial_cash=initial_cash, fast_window=chosen_fast,
+            slow_window=chosen_slow, fee_rate=fee_rate,
+            slippage_bps=slippage_bps, periods_per_year=periods_per_year,
+        )
+        folds.append(WalkForwardFold(
+            train_start, train_end - 1, test_start, test_end - 1,
+            chosen_fast, chosen_slow, train_return,
+            test_result.total_return_pct, test_result.max_drawdown_pct,
+            test_result.trades,
+        ))
+        start += step
+    if not folds:
+        raise ValueError("Not enough observations for one complete train + test fold.")
+    compounded = 1.0
+    for fold in folds:
+        compounded *= 1 + fold.test_return_pct / 100
+    return {
+        "folds": [asdict(fold) for fold in folds],
+        "fold_count": len(folds),
+        "compounded_oos_return_pct": (compounded - 1) * 100,
+        "mean_oos_return_pct": sum(f.test_return_pct for f in folds) / len(folds),
+        "positive_oos_folds": sum(f.test_return_pct > 0 for f in folds),
+        "methodology": "参数仅在各折训练窗口内按训练总收益选择；测试折独立现金起点，测试窗口前 slow_window 根K线作为不交易预热。",
+    }
+
+
+def fee_sensitivity(
+    prices: Iterable[float],
+    dates: Iterable[str] | None = None,
+    fast_window: int = 5,
+    slow_window: int = 20,
+    fee_rates: Iterable[float] = (0.0, 0.0005, 0.001, 0.002, 0.005),
+    initial_cash: float = 10_000.0,
+    slippage_bps: float = 5.0,
+    periods_per_year: int = 252,
+) -> list[dict]:
+    """Re-run identical strategy parameters under alternative one-way fees."""
+    rows = []
+    for rate in fee_rates:
+        result = run_sma_backtest(
+            prices, dates, initial_cash=initial_cash,
+            fast_window=fast_window, slow_window=slow_window,
+            fee_rate=float(rate), slippage_bps=slippage_bps,
+            periods_per_year=periods_per_year,
+        )
+        rows.append({
+            "fee_rate_pct": float(rate) * 100,
+            "total_return_pct": result.total_return_pct,
+            "max_drawdown_pct": result.max_drawdown_pct,
+            "trades": result.trades,
+            "fees_paid": result.fees_paid,
+            "sharpe_ratio": result.sharpe_ratio,
+        })
+    return rows
