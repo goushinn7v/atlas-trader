@@ -104,13 +104,14 @@ def robust_sma_holdout(
     bars = len(hold_px) - 1
     cash_final = initial_cash * (1 + cash_annual_yield_pct / 100) ** (bars / periods_per_year)
     cash_return = (cash_final / initial_cash - 1) * 100
-    benchmark = run_sma_backtest(
-        hold_px, hold_dates, initial_cash=initial_cash,
-        fast_window=5, slow_window=20, fee_rate=fee_rate,
-        slippage_bps=slippage_bps, periods_per_year=periods_per_year,
-        force_close_at_end=True,
-    )
-    buy_hold_return = benchmark.buy_hold_return_pct
+    # Matched buy-and-hold: enter on the first holdout close and liquidate
+    # on the final close, charging both entry/exit fee and slippage.
+    slip = slippage_bps / 10000.0
+    bh_buy = hold_px[0] * (1 + slip)
+    bh_qty = initial_cash / (bh_buy * (1 + fee_rate))
+    bh_sell = hold_px[-1] * (1 - slip)
+    bh_final = bh_qty * bh_sell * (1 - fee_rate)
+    buy_hold_return = (bh_final / initial_cash - 1) * 100
 
     # Classify each holdout bar using trailing-only SMA50 and its value 5 bars earlier.
     curve = result.equity_curve
