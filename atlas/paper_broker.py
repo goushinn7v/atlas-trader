@@ -9,8 +9,11 @@ class PaperBroker:
         self.positions: dict[str, Position] = {}
         self.realized_pnl = 0.0
         self.fills: list[Fill] = []
+        self._idempotency_keys: dict[str, Fill] = {}
 
-    def execute(self, order: OrderRequest) -> Fill:
+    def execute(self, order: OrderRequest, idempotency_key: str | None = None) -> Fill:
+        if idempotency_key and idempotency_key in self._idempotency_keys:
+            raise ValueError("Duplicate order blocked by idempotency protection.")
         slip = self.slippage_bps / 10000
         price = order.reference_price * (1 + slip if order.side.value == "buy" else 1 - slip)
         notional = price * order.quantity
@@ -42,6 +45,8 @@ class PaperBroker:
         fill = Fill(order_id=str(uuid.uuid4()), asset=order.asset, side=order.side,
                     quantity=order.quantity, price=price, fee=fee)
         self.fills.append(fill)
+        if idempotency_key:
+            self._idempotency_keys[idempotency_key] = fill
         return fill
 
     def portfolio(self) -> Portfolio:
