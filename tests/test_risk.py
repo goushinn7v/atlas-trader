@@ -114,3 +114,21 @@ def test_daily_loss_circuit_breaker_allows_sell_orders():
     sell = make_order(side=Side.SELL)
     approved, _ = risk.approve(sell, drawdown, TODAY)
     assert approved is True
+
+
+
+def test_daily_loss_circuit_breaker_resets_on_next_session_day():
+    risk = RiskManager(RiskConfig(
+        max_trade_notional=500, max_gross_exposure=5_000,
+        min_confidence=0.2, max_daily_loss_pct=0.02
+    ))
+    risk.approve(make_order(), make_portfolio(equity=100_000), TODAY)
+    drawdown = make_portfolio(equity=98_000)
+    blocked, _ = risk.approve(make_order(), drawdown, TODAY)
+    assert blocked is False
+    assert risk.circuit_breaker_tripped is True
+
+    next_day = make_portfolio(equity=98_000)
+    allowed, _ = risk.approve(make_order(), next_day, date(2026, 12, 31))
+    assert allowed is True
+    assert risk.circuit_breaker_tripped is False
