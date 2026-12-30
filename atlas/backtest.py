@@ -80,7 +80,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
             fast = sum(px[i-fast_window:i]) / fast_window
             slow = sum(px[i-slow_window:i]) / slow_window
             target_long = fast > slow
-            if target_long and qty == 0:
+            if target_long and qty == 0 and not (force_close_at_end and i == len(px) - 1):
                 fill = price * (1 + slip)
                 q = cash / (fill * (1 + fee_rate))
                 notional = q * fill
