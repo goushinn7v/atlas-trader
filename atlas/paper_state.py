@@ -92,7 +92,7 @@ def _serialize(broker, demo_run_completed):
         "realized_pnl": broker.realized_pnl,
         "positions": {k: v.model_dump(mode="json") for k, v in broker.positions.items()},
         "fills": [f.model_dump(mode="json") for f in broker.fills],
-        "idempotency_keys": {k: v.order_id for k, v in broker._idempotency_keys.items()},
+        "idempotency_keys": {k: v.order_id for k, v in getattr(broker, "_idempotency_keys", {}).items()},
         "demo_run_completed": bool(demo_run_completed),
     }
 
