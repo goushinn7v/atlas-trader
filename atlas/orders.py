@@ -251,6 +251,44 @@ class PaperOrderManager:
                 restored[order.client_order_id] = order
             self._orders = restored
 
+    def reconcile(self) -> dict:
+        """Read-only reconciliation of order fills against the broker fill ledger."""
+        with self._lock:
+            broker_fills = list(self.broker.fills)
+            broker_by_id = {fill.order_id: fill for fill in broker_fills}
+            issues: list[dict] = []
+            if len(broker_by_id) != len(broker_fills):
+                issues.append({"code": "duplicate_broker_fill_id"})
+            referenced: dict[str, str] = {}
+            for order in self._orders.values():
+                total_qty = 0.0
+                notional = 0.0
+                for fill in order.fills:
+                    fill_id = fill.order_id
+                    if fill_id in referenced:
+                        issues.append({"code": "fill_referenced_by_multiple_orders", "fill_id": fill_id})
+                    referenced[fill_id] = order.client_order_id
+                    broker_fill = broker_by_id.get(fill_id)
+                    if broker_fill is None:
+                        issues.append({"code": "order_fill_missing_from_broker", "client_order_id": order.client_order_id, "fill_id": fill_id})
+                    elif broker_fill.model_dump(mode="json") != fill.model_dump(mode="json"):
+                        issues.append({"code": "order_broker_fill_mismatch", "client_order_id": order.client_order_id, "fill_id": fill_id})
+                    total_qty += fill.quantity
+                    notional += fill.quantity * fill.price
+                if abs(total_qty - order.filled_quantity) > 1e-9:
+                    issues.append({"code": "filled_quantity_mismatch", "client_order_id": order.client_order_id})
+                if total_qty > 0 and order.average_fill_price is not None and abs(notional / total_qty - order.average_fill_price) > 1e-8:
+                    issues.append({"code": "average_fill_price_mismatch", "client_order_id": order.client_order_id})
+                if order.status == OrderStatus.FILLED and order.remaining_quantity > 1e-9:
+                    issues.append({"code": "filled_order_has_remaining_quantity", "client_order_id": order.client_order_id})
+                if order.filled_quantity > 0 and order.status in {OrderStatus.CREATED, OrderStatus.SUBMITTED, OrderStatus.REJECTED, OrderStatus.EXPIRED}:
+                    issues.append({"code": "filled_order_status_inconsistent", "client_order_id": order.client_order_id})
+            for fill_id in broker_by_id:
+                if fill_id not in referenced:
+                    issues.append({"code": "unmatched_broker_fill", "fill_id": fill_id})
+            return {"matches": not issues, "orders_checked": len(self._orders),
+                    "broker_fills_checked": len(broker_fills), "issues": issues}
+
     def _get(self, client_order_id: str) -> PaperOrder:
         try:
             return self._orders[client_order_id]
