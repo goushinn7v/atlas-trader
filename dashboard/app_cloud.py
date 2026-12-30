@@ -11,6 +11,7 @@ import streamlit as st
 import pandas as pd
 from atlas.paper_broker import PaperBroker
 from atlas.demo import run_demo
+from atlas.risk import RiskManager, RiskConfig
 
 st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
@@ -20,6 +21,10 @@ if "broker" not in st.session_state:
     st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
 if "last_result" not in st.session_state:
     st.session_state.last_result = None
+if "risk_manager" not in st.session_state:
+    st.session_state.risk_manager = RiskManager(RiskConfig(
+        max_trade_notional=500, max_gross_exposure=5000, max_open_positions=5,
+        min_confidence=0.20, max_daily_loss_pct=0.02))
 
 broker = st.session_state.broker
 
@@ -33,12 +38,15 @@ c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 left, right = st.columns([1, 1])
 with left:
     if st.button("运行一轮六引擎分析", type="primary", use_container_width=True):
-        st.session_state.last_result = run_demo(broker)
+        st.session_state.last_result = run_demo(broker, st.session_state.risk_manager)
         st.rerun()
 with right:
     if st.button("重置模拟账户", use_container_width=True):
         st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
         st.session_state.last_result = None
+        st.session_state.risk_manager = RiskManager(RiskConfig(
+            max_trade_notional=500, max_gross_exposure=5000, max_open_positions=5,
+            min_confidence=0.20, max_daily_loss_pct=0.02))
         st.rerun()
 
 result = st.session_state.last_result
@@ -58,6 +66,12 @@ if result:
         "强度": round(s.strength, 3), "理由": s.rationale
     } for s in result["signals"]]
     st.dataframe(pd.DataFrame(sig_rows), use_container_width=True, hide_index=True)
+
+    st.subheader("风控与订单拦截")
+    st.write({"每日亏损熔断": "已触发" if result.get("circuit_breaker_tripped") else "未触发",
+              "被拒绝订单数": len(result.get("rejected", []))})
+    if result.get("rejected"):
+        st.dataframe(pd.DataFrame(result["rejected"]), use_container_width=True, hide_index=True)
 
     st.subheader("模拟成交")
     fill_rows = [{
