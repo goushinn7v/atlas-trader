@@ -136,3 +136,61 @@ def fee_sensitivity(
             "sharpe_ratio": result.sharpe_ratio,
         })
     return rows
+
+
+def compare_strategies(
+    prices: Iterable[float],
+    dates: Iterable[str] | None = None,
+    initial_cash: float = 10_000.0,
+    parameter_pairs: Iterable[tuple[int, int]] = ((3, 15), (5, 20), (8, 30), (10, 40)),
+    fee_rate: float = 0.001,
+    slippage_bps: float = 5.0,
+    periods_per_year: int = 252,
+) -> dict:
+    """Compare fixed SMA configurations with the matched buy-and-hold baseline.
+
+    This is a full-sample descriptive comparison, not an out-of-sample test.
+    Use walk_forward_sma for parameter selection and subsequent testing.
+    """
+    px = [float(value) for value in prices]
+    labels = list(dates) if dates is not None else None
+    if not px:
+        raise ValueError("Prices must not be empty.")
+    rows = []
+    for fast, slow in parameter_pairs:
+        result = run_sma_backtest(
+            px, labels, initial_cash=initial_cash,
+            fast_window=int(fast), slow_window=int(slow),
+            fee_rate=fee_rate, slippage_bps=slippage_bps,
+            periods_per_year=periods_per_year,
+        )
+        rows.append({
+            "strategy": f"SMA {fast}/{slow}",
+            "fast_window": int(fast),
+            "slow_window": int(slow),
+            "total_return_pct": result.total_return_pct,
+            "max_drawdown_pct": result.max_drawdown_pct,
+            "sharpe_ratio": result.sharpe_ratio,
+            "trades": result.trades,
+            "fees_paid": result.fees_paid,
+        })
+    # All rows share the same buy-and-hold benchmark convention and data window.
+    benchmark = run_sma_backtest(
+        px, labels, initial_cash=initial_cash,
+        fast_window=5, slow_window=20, fee_rate=fee_rate,
+        slippage_bps=slippage_bps, periods_per_year=periods_per_year,
+    )
+    rows.append({
+        "strategy": "Buy and hold",
+        "fast_window": None,
+        "slow_window": None,
+        "total_return_pct": benchmark.buy_hold_return_pct,
+        "max_drawdown_pct": None,
+        "sharpe_ratio": None,
+        "trades": 0,
+        "fees_paid": benchmark.fees_paid * 0 + initial_cash * (fee_rate),
+    })
+    return {
+        "rows": sorted(rows, key=lambda row: row["total_return_pct"], reverse=True),
+        "note": "全样本对照仅用于描述；买入持有回撤和夏普未在此实现，不应与策略风险指标混为一谈。策略排序不构成未来表现预测。",
+    }
