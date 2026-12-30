@@ -12,6 +12,10 @@ class BacktestResult:
     max_drawdown_pct: float
     trades: int
     win_rate_pct: float
+    winning_trades: int
+    losing_trades: int
+    average_trade_pnl: float
+    profit_factor: float | None
     fees_paid: float
     buy_hold_return_pct: float
     excess_return_pct: float
@@ -120,9 +124,16 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
     variance = sum((value - mean_return) ** 2 for value in period_returns) / (len(period_returns) - 1) if len(period_returns) > 1 else 0.0
     annualized_volatility = math.sqrt(max(0.0, variance)) * math.sqrt(periods_per_year) * 100
     sharpe = (mean_return / math.sqrt(variance) * math.sqrt(periods_per_year)) if variance > 0 else 0.0
+    wins = [p for p in closed_pnls if p > 0]
+    losses = [p for p in closed_pnls if p < 0]
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
+    profit_factor = gross_profit / gross_loss if gross_loss > 0 else (None if not wins else None)
+    average_trade_pnl = sum(closed_pnls) / len(closed_pnls) if closed_pnls else 0.0
     return BacktestResult(float(initial_cash), final_equity,
         strategy_return, max_dd * 100,
-        len(closed_pnls), (sum(p > 0 for p in closed_pnls) / len(closed_pnls) * 100) if closed_pnls else 0.0,
+        len(closed_pnls), (len(wins) / len(closed_pnls) * 100) if closed_pnls else 0.0,
+        len(wins), len(losses), average_trade_pnl, profit_factor,
         fees, bh_return, strategy_return - bh_return, annualized_return,
         annualized_volatility, sharpe, periods_per_year, curve, log)
 
