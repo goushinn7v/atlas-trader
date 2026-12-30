@@ -35,7 +35,8 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                      initial_cash: float = 10000.0, fast_window: int = 5,
                      slow_window: int = 20, fee_rate: float = 0.001,
                      slippage_bps: float = 5.0,
-                     periods_per_year: int = 252) -> BacktestResult:
+                     periods_per_year: int = 252,
+                     force_close_at_end: bool = False) -> BacktestResult:
     px = [float(x) for x in prices]
     if fast_window < 2 or slow_window <= fast_window:
         raise ValueError("Require 2 <= fast_window < slow_window.")
@@ -103,6 +104,22 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                 log.append({"date": labels[i], "side": "SELL", "price": fill, "quantity": qty, "fee": fee, "trade_pnl": pnl})
                 qty, entry_cost, action = 0.0, None, "SELL"
         curve.append({"date": labels[i], "equity": cash + qty * price, "price": price, "action": action or "HOLD"})
+    if force_close_at_end and qty > 0:
+        price = px[-1]
+        fill = price * (1 - slip)
+        notional = qty * fill
+        slippage_cost += qty * (price - fill)
+        fee = notional * fee_rate
+        pnl = qty * (fill - entry_cost) - fee
+        cash += notional - fee
+        closed_pnls.append(pnl)
+        fees += fee
+        log.append({"date": labels[-1], "side": "SELL", "price": fill,
+                    "quantity": qty, "fee": fee, "trade_pnl": pnl,
+                    "forced_liquidation": True})
+        qty, entry_cost = 0.0, None
+        curve[-1]["equity"] = cash
+        curve[-1]["action"] = "FORCED_SELL"
     final_equity = cash + qty * px[-1]
     peak, max_dd = float(initial_cash), 0.0
     for point in curve:
