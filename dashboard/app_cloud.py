@@ -100,7 +100,7 @@ else:
 
 st.divider()
 st.header("策略回测 · PAPER RESEARCH")
-st.caption("默认使用确定性合成价格序列，仅验证回测流程，不是历史行情。也可上传包含 date、close 两列的 CSV。")
+st.caption("可选择免费公开历史日线（美股 Stooq / 加密货币 Binance），也可使用合成演示数据或上传 CSV。仅读取公开行情，不需要账户或 API 密钥。")
 with st.expander("回测参数", expanded=True):
     a, b, c = st.columns(3)
     initial_cash = a.number_input("初始资金", min_value=100.0, value=10000.0, step=1000.0, key="bt_cash")
