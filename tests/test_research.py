@@ -17,6 +17,14 @@ def test_walk_forward_uses_disjoint_train_and_test_folds():
         assert fold["train_end"] < fold["test_start"]
         assert fold["selected_fast_window"] < fold["selected_slow_window"]
         assert fold["test_end"] - fold["test_start"] + 1 == 40
+        assert fold["warmup_start"] == fold["test_start"]
+        assert fold["warmup_end"] == fold["test_start"] + fold["selected_slow_window"] - 1
+        assert fold["first_tradable_bar"] == fold["warmup_end"] + 1
+        assert fold["buy_count"] >= fold["sell_count"]
+        assert fold["open_position"] == (fold["buy_count"] > fold["sell_count"])
+        assert fold["total_costs"] == pytest.approx(fold["fees_paid"] + fold["slippage_paid"])
+    assert result["audit"]["buy_count"] == sum(f["buy_count"] for f in result["folds"])
+    assert result["audit"]["sell_count"] == sum(f["sell_count"] for f in result["folds"])
 
 
 def test_walk_forward_rejects_insufficient_history_and_bad_windows():
