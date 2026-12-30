@@ -49,8 +49,8 @@ def walk_forward_sma(
     if train_size < 20 or test_size < 22:
         raise ValueError("Train size must be at least 20 and test size at least 22.")
     step = test_size if step_size is None else step_size
-    if step <= 0:
-        raise ValueError("Step size must be positive.")
+    if step < test_size:
+        raise ValueError("Step size must be at least the test size to avoid overlapping out-of-sample folds.")
     fasts = sorted(set(int(x) for x in fast_windows))
     slows = sorted(set(int(x) for x in slow_windows))
     candidates = [(f, s) for f in fasts for s in slows if 2 <= f < s and s + 2 <= train_size and s + 2 <= test_size]
