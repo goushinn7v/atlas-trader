@@ -236,6 +236,11 @@ with st.expander("回测参数", expanded=True):
     start_default = end_default - timedelta(days=365 * 3)
     start_date = date_col1.date_input("历史开始日期", value=start_default, key="bt_start")
     end_date = date_col2.date_input("历史结束日期", value=end_default, key="bt_end")
+    periods_per_year = st.number_input(
+        "每年数据周期数（美股日线通常 252；加密货币日线通常 365）",
+        min_value=1, max_value=366,
+        value=365 if data_mode.startswith("免费历史行情：加密货币") else 252,
+        step=1, key="bt_periods_per_year")
     uploaded = st.file_uploader("CSV 文件（date,close）", type=["csv"], key="bt_csv") if data_mode == "上传 CSV 文件" else None
 
 if st.button("运行策略回测", type="primary", use_container_width=True):
@@ -260,7 +265,8 @@ if st.button("运行策略回测", type="primary", use_container_width=True):
         st.session_state.backtest_result = run_sma_backtest(
             bt_prices, bt_dates, initial_cash=float(initial_cash),
             fast_window=int(fast_window), slow_window=int(slow_window),
-            fee_rate=float(fee_pct) / 100, slippage_bps=float(slippage))
+            fee_rate=float(fee_pct) / 100, slippage_bps=float(slippage),
+            periods_per_year=int(periods_per_year))
         st.session_state.backtest_data_label = data_label
     except Exception as exc:
         st.error(f"回测未能运行：{exc}")
@@ -276,6 +282,17 @@ if st.session_state.backtest_result is not None:
     x.metric("已完成交易轮次", str(bt.trades))
     y.metric("胜率", f"{bt.win_rate_pct:.1f}%")
     z.metric("累计手续费", f"{bt.fees_paid:,.2f}")
+    st.subheader("风险调整后表现")
+    x, y, z = st.columns(3)
+    x.metric("年化收益率（估算）", f"{bt.annualized_return_pct:.2f}%")
+    y.metric("年化波动率", f"{bt.annualized_volatility_pct:.2f}%")
+    z.metric("夏普比率（无风险利率按 0）", f"{bt.sharpe_ratio:.2f}")
+    st.caption(f"年化按每年 {bt.periods_per_year} 个数据周期估算；夏普比率采用样本标准差、无风险利率 0，短样本结果仅供参考。")
+    st.subheader("交易质量")
+    x, y, z = st.columns(3)
+    x.metric("盈利 / 亏损交易", f"{bt.winning_trades} / {bt.losing_trades}")
+    y.metric("平均每轮盈亏", f"{bt.average_trade_pnl:,.2f}")
+    z.metric("盈亏因子", f"{bt.profit_factor:.2f}" if bt.profit_factor is not None else "暂无可计算值")
     st.subheader("基准对比（买入并持有）")
     bx, by = st.columns(2)
     bx.metric("买入并持有收益率", f"{bt.buy_hold_return_pct:.2f}%")
