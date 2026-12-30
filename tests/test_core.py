@@ -74,3 +74,17 @@ def test_daily_loss_circuit_breaker_blocks_buys_but_allows_sells():
     sell = buy.model_copy(update={"side": Side.SELL})
     allowed, _ = risk.approve(sell, broker.portfolio(), today=date(2026, 12, 30))
     assert allowed
+
+
+
+def test_historical_market_data_rejects_invalid_inputs():
+    from atlas.market_data import fetch_historical_daily, fetch_binance_daily, fetch_stooq_daily
+    from datetime import date
+    import pytest
+
+    with pytest.raises(ValueError):
+        fetch_binance_daily("BTC/USDT", date(2024, 1, 1), date(2024, 2, 1))
+    with pytest.raises(ValueError):
+        fetch_stooq_daily("../AAPL", date(2024, 1, 1), date(2024, 2, 1))
+    with pytest.raises(ValueError):
+        fetch_historical_daily("unknown", "AAPL", date(2024, 1, 1), date(2024, 2, 1))
