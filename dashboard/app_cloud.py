@@ -357,6 +357,51 @@ if st.session_state.get("backtest_prices") is not None:
     st.header("样本外验证与成本敏感性 · PAPER RESEARCH")
     st.caption("滚动窗口内只用训练段选择均线参数，再在后续测试段独立评估；手续费敏感性固定策略参数，仅改变单边手续费。")
     research_params = st.session_state.backtest_research_params
+
+    with st.expander("策略稳健性升级：风险调整选参、现金基准与最终留出验证", expanded=False):
+        st.caption("本实验不覆盖旧版滚动验证结果。候选参数只在训练段选择，最后一段数据完全留出；现金基准按零利息计算。")
+        holdout_pct = st.selectbox("最终留出数据比例", [0.15, 0.20, 0.25, 0.30], index=1,
+                                   format_func=lambda x: f"{x:.0%}", key="robust_holdout_pct")
+        if st.button("运行稳健性与最终留出验证", use_container_width=True):
+            try:
+                robustness_module = importlib.import_module("atlas.robustness")
+                robustness_module = importlib.reload(robustness_module)
+                report = robustness_module.final_holdout_report(
+                    st.session_state.backtest_prices, st.session_state.backtest_dates,
+                    initial_cash=research_params["initial_cash"],
+                    fee_rate=research_params["fee_rate"],
+                    slippage_bps=research_params["slippage_bps"],
+                    periods_per_year=research_params["periods_per_year"],
+                    holdout_fraction=float(holdout_pct))
+                st.session_state.robustness_report = report
+                st.session_state.robustness_report_version = "robustness-v1"
+            except Exception as exc:
+                st.error(f"稳健性验证未能运行：{exc}")
+        report = st.session_state.get("robustness_report")
+        if report and st.session_state.get("robustness_report_version") == "robustness-v1":
+            st.subheader("参数选择（仅使用训练段）")
+            selection = report["selection"]
+            st.write(f"选择 SMA {selection['fast_window']}/{selection['slow_window']}；候选组合 {selection['candidate_count']} 组")
+            st.caption(selection["rule"])
+            st.dataframe(pd.DataFrame([{
+                "训练区间": f"{report['train_start']} 至 {report['train_end']}",
+                "留出区间": f"{report['holdout_start']} 至 {report['holdout_end']}",
+                "训练收益(%)": selection["training_return_pct"],
+                "训练最大回撤(%)": selection["training_max_drawdown_pct"],
+                "训练夏普": selection["training_sharpe"],
+                "训练交易次数": selection["training_trades"],
+            }]), use_container_width=True, hide_index=True)
+            st.subheader("未参与选参的最终留出段")
+            st.dataframe(pd.DataFrame([
+                {"基准": "均线策略（期末强制平仓）", "收益率(%)": report["strategy_return_pct"], "期末权益": report["strategy_final_equity"]},
+                {"基准": "AAPL 买入持有", "收益率(%)": report["buy_hold_return_pct"], "期末权益": research_params["initial_cash"] * (1 + report["buy_hold_return_pct"]/100)},
+                {"基准": "现金（零利息假设）", "收益率(%)": report["cash_return_pct"], "期末权益": report["cash_final_equity"]},
+            ]), use_container_width=True, hide_index=True)
+            st.write(f"策略最大回撤：{report['strategy_max_drawdown_pct']:.2f}% · 夏普：{report['strategy_sharpe']:.2f} · 手续费：{report['strategy_fees_paid']:.2f} · 滑点：{report['strategy_slippage_paid']:.2f}")
+            st.subheader("不同市场阶段（仅按此前50根K线分类）")
+            st.dataframe(pd.DataFrame([{"市场阶段": k, **v} for k, v in report["regime_performance"].items()]),
+                         use_container_width=True, hide_index=True)
+            st.caption(report["methodology"])
     with st.expander("滚动样本外验证", expanded=False):
         wf1, wf2, wf3 = st.columns(3)
         total_bars = len(st.session_state.backtest_prices)
