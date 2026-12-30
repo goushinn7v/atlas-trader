@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Iterable
 
+import math
+
 from atlas.backtest import run_sma_backtest
 
 
@@ -54,11 +56,12 @@ def walk_forward_sma(
     candidates = [(f, s) for f in fasts for s in slows if 2 <= f < s and s + 2 <= train_size and s + 2 <= test_size]
     if not candidates:
         raise ValueError("No valid fast/slow parameter pairs fit both train and test windows.")
-    # Validate chronological labels and prices consistently with the base backtester.
-    run_sma_backtest(px[:max(22, min(len(px), 22))], labels[:max(22, min(len(px), 22))],
-                     initial_cash=initial_cash, fast_window=2, slow_window=20,
-                     fee_rate=fee_rate, slippage_bps=slippage_bps,
-                     periods_per_year=periods_per_year)
+    if any(not math.isfinite(value) or value <= 0 for value in px):
+        raise ValueError("Prices must be finite positive numbers.")
+    if any(not label.strip() for label in labels) or len(set(labels)) != len(labels):
+        raise ValueError("Dates must be non-empty and unique.")
+    if any(current <= previous for previous, current in zip(labels, labels[1:])):
+        raise ValueError("Dates must be in strictly increasing chronological order.")
     folds: list[WalkForwardFold] = []
     start = 0
     while start + train_size + test_size <= len(px):
