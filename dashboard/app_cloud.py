@@ -31,6 +31,7 @@ def build_risk_manager():
         config.max_daily_loss_pct = 0.02
     return RiskManager(config)
 
+
 st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
 st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY")
@@ -54,10 +55,11 @@ c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 left, right = st.columns(2)
 with left:
     if st.button("运行一轮六引擎分析", type="primary", use_container_width=True):
-        # Support both older and newer run_demo signatures during cloud rollouts.
+        # Use the named parameter only when the deployed demo module supports it.
+        # This avoids positional-argument mismatches during Streamlit Cloud rollouts.
         demo_params = inspect.signature(run_demo).parameters
-        if len(demo_params) >= 2:
-            st.session_state.last_result = run_demo(broker, st.session_state.risk_manager)
+        if "risk_manager" in demo_params:
+            st.session_state.last_result = run_demo(broker, risk_manager=st.session_state.risk_manager)
         else:
             st.session_state.last_result = run_demo(broker)
         st.rerun()
@@ -173,7 +175,7 @@ if st.session_state.backtest_result is not None:
     bx.metric("买入并持有收益率", f"{bt.buy_hold_return_pct:.2f}%")
     by.metric("策略超额收益", f"{bt.excess_return_pct:+.2f} 个百分点")
     st.subheader("权益曲线")
-    st.line_chart(pd.DataFrame(bt.equity_curve).set_index("date")[["equity"]], use_container_width=True)
+    st.line_chart(pd.DataFrame(bt.equity_curve).set_index("date")[[ "equity" ]], use_container_width=True)
     st.subheader("交易明细")
     if bt.trades_log:
         st.dataframe(pd.DataFrame(bt.trades_log), use_container_width=True, hide_index=True)
