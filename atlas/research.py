@@ -21,6 +21,19 @@ class WalkForwardFold:
     test_return_pct: float
     test_max_drawdown_pct: float
     test_trades: int
+    buy_count: int
+    sell_count: int
+    open_position: bool
+    realized_pnl: float
+    unrealized_pnl: float
+    fees_paid: float
+    slippage_paid: float
+    total_costs: float
+    pnl_contribution: float
+    warmup_start: int
+    warmup_end: int
+    first_tradable_bar: int
+    first_tradable_date: str
 
 
 def walk_forward_sma(
@@ -86,20 +99,50 @@ def walk_forward_sma(
             slow_window=chosen_slow, fee_rate=fee_rate,
             slippage_bps=slippage_bps, periods_per_year=periods_per_year,
         )
+        buys = [trade for trade in test_result.trades_log if trade["side"] == "BUY"]
+        sells = [trade for trade in test_result.trades_log if trade["side"] == "SELL"]
+        open_position = len(buys) > len(sells)
+        realized_pnl = sum(float(trade.get("trade_pnl", 0.0)) for trade in sells)
+        unrealized_pnl = 0.0
+        if open_position:
+            last_buy = buys[-1]
+            last_close = float(test_result.equity_curve[-1]["price"])
+            unrealized_pnl = float(last_buy["quantity"]) * (last_close - float(last_buy["price"]) * (1 + fee_rate))
+        warmup_end = test_start + chosen_slow - 1
+        first_tradable = test_start + chosen_slow
         folds.append(WalkForwardFold(
             train_start, train_end - 1, test_start, test_end - 1,
             chosen_fast, chosen_slow, train_return,
             test_result.total_return_pct, test_result.max_drawdown_pct,
-            test_result.trades,
+            test_result.trades, len(buys), len(sells), open_position,
+            realized_pnl, unrealized_pnl, test_result.fees_paid,
+            test_result.slippage_paid, test_result.fees_paid + test_result.slippage_paid,
+            initial_cash * test_result.total_return_pct / 100,
+            test_start, warmup_end, first_tradable, labels[first_tradable],
         ))
         start += step
     if not folds:
         raise ValueError("Not enough observations for one complete train + test fold.")
     compounded = 1.0
+    contribution_rows = []
     for fold in folds:
+        before = compounded
         compounded *= 1 + fold.test_return_pct / 100
+        contribution_rows.append(initial_cash * before * fold.test_return_pct / 100)
     return {
         "folds": [asdict(fold) for fold in folds],
+        "audit": {
+            "buy_count": sum(f.buy_count for f in folds),
+            "sell_count": sum(f.sell_count for f in folds),
+            "open_position_folds": sum(f.open_position for f in folds),
+            "realized_pnl": sum(f.realized_pnl for f in folds),
+            "unrealized_pnl": sum(f.unrealized_pnl for f in folds),
+            "fees_paid": sum(f.fees_paid for f in folds),
+            "slippage_paid": sum(f.slippage_paid for f in folds),
+            "total_costs": sum(f.total_costs for f in folds),
+            "net_pnl_sum_independent_folds": sum(f.pnl_contribution for f in folds),
+            "compounded_pnl_contribution": sum(contribution_rows),
+        },
         "fold_count": len(folds),
         "compounded_oos_return_pct": (compounded - 1) * 100,
         "mean_oos_return_pct": sum(f.test_return_pct for f in folds) / len(folds),
