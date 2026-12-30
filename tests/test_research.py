@@ -1,6 +1,6 @@
 import pytest
 
-from atlas.backtest import make_demo_prices
+from atlas.backtest import make_demo_prices, run_sma_backtest
 from atlas.research import compare_strategies, fee_sensitivity, walk_forward_sma
 
 
@@ -64,3 +64,54 @@ def test_strategy_comparison_includes_buy_and_hold_and_fixed_sma():
     buy_hold = next(row for row in result["rows"] if row["strategy"] == "Buy and hold")
     assert buy_hold["max_drawdown_pct"] is None
     assert buy_hold["fees_paid"] > 0
+
+
+
+def test_forced_liquidation_closes_open_position_and_charges_costs():
+    prices = [100 + i * 0.5 for i in range(80)]
+    dates = [f"2026-01-{i+1:02d}" for i in range(28)] + [f"2026-02-{i-27:02d}" for i in range(28, 80)]
+    result = run_sma_backtest(
+        prices, dates, fast_window=3, slow_window=15,
+        fee_rate=0.001, slippage_bps=10, force_close_at_end=True,
+    )
+    assert result.trades_log[-1]["side"] == "SELL"
+    assert result.trades_log[-1]["forced_liquidation"] is True
+    assert result.equity_curve[-1]["action"] == "FORCED_SELL"
+    assert result.final_equity == pytest.approx(result.equity_curve[-1]["equity"])
+    assert result.fees_paid > 0
+    assert result.slippage_paid > 0
+
+
+def test_forced_liquidation_does_not_create_trade_without_open_position():
+    prices = [100.0] * 80
+    dates = [f"bar-{i:03d}" for i in range(80)]
+    result = run_sma_backtest(
+        prices, dates, fast_window=3, slow_window=15,
+        force_close_at_end=True,
+    )
+    assert not any(trade.get("forced_liquidation") for trade in result.trades_log)
+
+
+def test_walk_forward_has_forced_exit_and_continuous_account_when_folds_touch():
+    dates, prices = make_demo_prices(300)
+    result = walk_forward_sma(
+        prices, dates, train_size=100, test_size=40, step_size=40,
+        fast_windows=(3, 5), slow_windows=(15, 20),
+    )
+    assert all("forced_exit_return_pct" in fold for fold in result["folds"])
+    continuous = result["continuous_oos"]
+    assert continuous is not None
+    assert continuous["forced_liquidated"] is True
+    assert continuous["sell_count"] >= continuous["buy_count"]
+    assert continuous["fees_paid"] >= 0
+    assert continuous["slippage_paid"] >= 0
+    assert "buy_hold_return_pct" in continuous
+
+
+def test_walk_forward_omits_continuous_account_when_test_windows_have_gaps():
+    dates, prices = make_demo_prices(340)
+    result = walk_forward_sma(
+        prices, dates, train_size=100, test_size=40, step_size=50,
+        fast_windows=(3, 5), slow_windows=(15, 20),
+    )
+    assert result["continuous_oos"] is None
