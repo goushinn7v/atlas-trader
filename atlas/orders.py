@@ -287,10 +287,16 @@ class PaperOrderManager:
             # and use stable "demo:" idempotency keys rather than managed orders.
             # Treat those fills as a separately identifiable demo ledger, not as
             # corrupt/orphaned order fills. All other unreferenced fills still fail.
+            # The demo runner uses two fixed synthetic instruments. Some
+            # older persisted snapshots may have lost the venue field/defaulted
+            # it to "unknown"; identify only these exact demo symbols as legacy.
             demo_fill_ids = {
                 fill.order_id
                 for fill in broker_fills
-                if getattr(fill.asset, "venue", None) == "demo"
+                if (
+                    getattr(fill.asset, "venue", None) == "demo"
+                    or fill.asset.symbol in {"DEMO_STOCK", "DEMO_COIN"}
+                )
             }
             demo_fill_ids.update(
                 fill.order_id
