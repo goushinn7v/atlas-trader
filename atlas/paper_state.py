@@ -27,6 +27,11 @@ def _secrets():
 def _supabase_config():
     secrets = _secrets()
     url = str(secrets.get("ATLAS_SUPABASE_URL", os.environ.get("ATLAS_SUPABASE_URL", ""))).strip().rstrip("/")
+    # Accept either the project root URL or a URL accidentally saved with /rest/v1.
+    # REST paths are appended by this module, so keeping that suffix would create
+    # /rest/v1/rest/v1/... and Supabase responds with "Invalid path specified".
+    if url.lower().endswith("/rest/v1"):
+        url = url[:-len("/rest/v1")].rstrip("/")
     key = str(secrets.get("ATLAS_SUPABASE_SERVICE_ROLE_KEY", os.environ.get("ATLAS_SUPABASE_SERVICE_ROLE_KEY", ""))).strip()
     return url, key
 
@@ -34,7 +39,7 @@ def _supabase_config():
 def storage_status():
     url, key = _supabase_config()
     if url and key:
-        return {"durable": True, "backend": "Supabase", "message": "已配置云端持久化数据库。"}
+        return {"durable": True, "backend": "Supabase", "message": "已检测到 Supabase 配置；实际读写仍需通过连接测试确认。"}
     return {"durable": False, "backend": "临时本地文件", "message": "尚未配置 Supabase；当前仅使用云端临时文件，容器重启/重新部署可能丢失账户。请先配置数据库后再把此账户用于长期模拟记录。"}
 
 
