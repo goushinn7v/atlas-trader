@@ -147,3 +147,16 @@ def test_reconcile_reports_unmatched_broker_fill():
     report = manager.reconcile()
     assert report["matches"] is False
     assert report["issues"][0]["code"] == "unmatched_broker_fill"
+
+
+def test_reconcile_accepts_legacy_synthetic_demo_fills_separately():
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    broker.execute(make_request(quantity=1), idempotency_key="demo:legacy:stock:TEST:buy")
+    before = (broker.cash, len(broker.fills))
+    report = manager.reconcile()
+    after = (broker.cash, len(broker.fills))
+    assert report["matches"] is True
+    assert report["legacy_demo_fills"] == 1
+    assert report["issues"] == []
+    assert before == after
