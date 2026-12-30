@@ -42,6 +42,8 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError("Initial cash, fee rate, and slippage must be finite numbers.")
     if initial_cash <= 0 or fee_rate < 0 or slippage_bps < 0:
         raise ValueError("Cash must be positive; fee and slippage cannot be negative.")
+    if fee_rate >= 1:
+        raise ValueError("Fee rate must be below 1 (100%).")
     if slippage_bps >= 10000:
         raise ValueError("Slippage must be below 10000 basis points to keep sell prices positive.")
     labels = [str(value).strip() for value in dates] if dates is not None else [str(i) for i in range(len(px))]
@@ -93,11 +95,11 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         peak = max(peak, point["equity"])
         if peak > 0:
             max_dd = max(max_dd, (peak - point["equity"]) / peak)
-    # Buy-and-hold benchmark uses the same starting cash and one entry/exit fee+slippage.
+    # Mark-to-market benchmark: charge entry costs, but no hypothetical exit
+    # costs because the strategy equity curve also values open positions at close.
     bh_buy = px[0] * (1 + slip)
     bh_qty = initial_cash / (bh_buy * (1 + fee_rate))
-    bh_sell = px[-1] * (1 - slip)
-    bh_final = bh_qty * bh_sell * (1 - fee_rate)
+    bh_final = bh_qty * px[-1]
     bh_return = (bh_final / initial_cash - 1) * 100
     strategy_return = (final_equity / initial_cash - 1) * 100
     return BacktestResult(float(initial_cash), final_equity,
