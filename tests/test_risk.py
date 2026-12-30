@@ -1,0 +1,116 @@
+from datetime import date
+
+from atlas.models import Asset, AssetClass, OrderRequest, Portfolio, Position, Side
+from atlas.paper_broker import PaperBroker
+from atlas.risk import RiskConfig, RiskManager
+
+
+TODAY = date(2026, 12, 30)
+
+
+def make_order(symbol="TEST", quantity=1, price=100, confidence=0.9, side=Side.BUY):
+    return OrderRequest(
+        asset=Asset(symbol=symbol, asset_class=AssetClass.STOCK, venue="paper"),
+        side=side,
+        quantity=quantity,
+        reference_price=price,
+        signal_engine="risk-test",
+        confidence=confidence,
+    )
+
+
+def make_portfolio(cash=100_000, positions=None, equity=None):
+    broker = PaperBroker(starting_cash=cash, slippage_bps=0, fee_rate=0)
+    broker.positions = positions or {}
+    marked_value = sum(p.quantity * p.market_price for p in broker.positions.values())
+    return Portfolio(
+        cash=cash,
+        equity=equity if equity is not None else cash + marked_value,
+        realized_pnl=0,
+        unrealized_pnl=0,
+        positions=list(broker.positions.values()),
+    )
+
+
+def test_rejects_single_trade_above_notional_limit():
+    risk = RiskManager(RiskConfig(max_trade_notional=500, min_confidence=0.2))
+    approved, reason = risk.approve(make_order(quantity=6, price=100), make_portfolio(), TODAY)
+    assert approved is False
+    assert "max_trade_notional" in reason
+
+
+def test_rejects_order_that_would_exceed_gross_exposure():
+    held = Position(
+        asset=Asset(symbol="HELD", asset_class=AssetClass.STOCK, venue="paper"),
+        quantity=48,
+        average_price=100,
+        market_price=100,
+    )
+    risk = RiskManager(RiskConfig(
+        max_trade_notional=500, max_gross_exposure=5_000, min_confidence=0.2
+    ))
+    approved, reason = risk.approve(
+        make_order(symbol="NEXT", quantity=3, price=100),
+        make_portfolio(positions={"stock:HELD": held}),
+        TODAY,
+    )
+    assert approved is False
+    assert "max_gross_exposure" in reason
+
+
+def test_rejects_new_symbol_when_max_open_positions_reached():
+    positions = {}
+    for index in range(5):
+        asset = Asset(symbol=f"HELD{index}", asset_class=AssetClass.STOCK, venue="paper")
+        positions[f"stock:HELD{index}"] = Position(
+            asset=asset, quantity=1, average_price=10, market_price=10
+        )
+    risk = RiskManager(RiskConfig(
+        max_trade_notional=500, max_gross_exposure=5_000,
+        max_open_positions=5, min_confidence=0.2
+    ))
+    approved, reason = risk.approve(
+        make_order(symbol="SIXTH", quantity=1, price=10),
+        make_portfolio(positions=positions),
+        TODAY,
+    )
+    assert approved is False
+    assert "Maximum open positions" in reason
+
+
+def test_rejects_signal_below_minimum_confidence():
+    risk = RiskManager(RiskConfig(min_confidence=0.2))
+    approved, reason = risk.approve(
+        make_order(confidence=0.19), make_portfolio(), TODAY
+    )
+    assert approved is False
+    assert "Confidence below risk threshold" in reason
+
+
+def test_daily_loss_circuit_breaker_blocks_new_buys():
+    risk = RiskManager(RiskConfig(
+        max_trade_notional=500, max_gross_exposure=5_000,
+        min_confidence=0.2, max_daily_loss_pct=0.02
+    ))
+    start = make_portfolio(cash=100_000, equity=100_000)
+    first_ok, _ = risk.approve(make_order(), start, TODAY)
+    assert first_ok is True
+
+    # Equity falls by exactly the 2% daily loss threshold.
+    drawdown = make_portfolio(cash=98_000, equity=98_000)
+    approved, reason = risk.approve(make_order(symbol="AFTER_LOSS"), drawdown, TODAY)
+    assert approved is False
+    assert "Daily loss circuit breaker" in reason
+    assert risk.circuit_breaker_tripped is True
+
+
+def test_daily_loss_circuit_breaker_allows_sell_orders():
+    risk = RiskManager(RiskConfig(
+        max_trade_notional=500, max_gross_exposure=5_000,
+        min_confidence=0.2, max_daily_loss_pct=0.02
+    ))
+    risk.approve(make_order(), make_portfolio(equity=100_000), TODAY)
+    drawdown = make_portfolio(equity=98_000)
+    sell = make_order(side=Side.SELL)
+    approved, _ = risk.approve(sell, drawdown, TODAY)
+    assert approved is True
