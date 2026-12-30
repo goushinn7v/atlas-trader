@@ -199,11 +199,13 @@ def _serialize(broker, demo_run_completed):
 def account_integrity_report(broker, demo_run_completed: bool = False):
     """Return a read-only pre-operation integrity report for the paper account."""
     checks = []
+    account_diagnostics = []
     try:
         _validate_restored_account(broker, _serialize(broker, demo_run_completed))
         checks.append({"check": "账户数值与持仓", "passed": True, "detail": "现金、参数和持仓字段有效。"})
     except Exception as exc:
         checks.append({"check": "账户数值与持仓", "passed": False, "detail": str(exc)})
+        account_diagnostics.append({"area": "账户校验", "detail": str(exc)})
 
     manager = getattr(broker, "_paper_order_manager", None)
     if manager is not None:
@@ -245,10 +247,40 @@ def account_integrity_report(broker, demo_run_completed: bool = False):
             "detail": "订单成交与模拟券商账本一致。" if reconciliation["matches"]
                       else "发现不一致：" + ", ".join(sorted({i["code"] for i in reconciliation["issues"]})),
         })
+        # Read-only metadata for diagnosing orphaned fills; never expose secrets.
+        for issue in reconciliation.get("issues", []):
+            item = {"area": "订单与成交账本", "code": issue.get("code", "unknown")}
+            if issue.get("fill_id"):
+                item["fill_id"] = issue["fill_id"]
+            if issue.get("client_order_id"):
+                item["client_order_id"] = issue["client_order_id"]
+            account_diagnostics.append(item)
+        if not reconciliation["matches"]:
+            unmatched_ids = {
+                issue.get("fill_id") for issue in reconciliation.get("issues", [])
+                if issue.get("code") == "unmatched_broker_fill" and issue.get("fill_id")
+            }
+            for fill in broker.fills:
+                if fill.order_id in unmatched_ids:
+                    account_diagnostics.append({
+                        "area": "未匹配成交详情",
+                        "fill_id": fill.order_id,
+                        "symbol": fill.asset.symbol,
+                        "asset_class": fill.asset.asset_class.value,
+                        "side": fill.side.value,
+                        "quantity": fill.quantity,
+                        "price": fill.price,
+                        "fee": fill.fee,
+                        "mode": getattr(fill, "mode", "unknown"),
+                    })
     else:
         checks.append({"check": "订单与成交账本", "passed": True, "detail": "尚无订单管理器，暂无订单需要核对。"})
 
-    return {"passed": all(item["passed"] for item in checks), "checks": checks}
+    return {
+        "passed": all(item["passed"] for item in checks),
+        "checks": checks,
+        "diagnostics": account_diagnostics,
+    }
 
 def export_state(broker, demo_run_completed: bool) -> str:
     """Return a portable JSON backup of the current paper account."""
