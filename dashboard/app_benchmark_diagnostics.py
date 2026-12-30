@@ -15,6 +15,7 @@ from atlas.market_data import fetch_historical_daily
 from atlas.robust_research import robust_sma_holdout
 from atlas.cost_sensitivity import fixed_parameter_cost_sensitivity
 from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
+from atlas.trade_audit import audit_sma_execution
 
 st.set_page_config(page_title="Atlas Trader · Benchmark Diagnostics", page_icon="📈", layout="wide")
 st.title("Atlas Trader · 基准与市场阶段诊断")
@@ -82,12 +83,23 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     fee_rate=float(fee_pct) / 100.0, slippage_bps=float(slippage),
                     periods_per_year=252,
                 )
+                split = int(len(prices) * (1 - holdout_pct / 100.0))
+                audit = audit_sma_execution(
+                    prices[split:], dates[split:],
+                    fast_window=robust["selected"]["fast_window"],
+                    slow_window=robust["selected"]["slow_window"],
+                    initial_cash=float(initial_cash),
+                    fee_rate=float(fee_pct) / 100.0,
+                    slippage_bps=float(slippage),
+                    periods_per_year=252,
+                )
                 payload["results"][symbol] = {
                     "source": raw.attrs.get("source", "数据源未标注"),
                     "first_date": dates[0], "last_date": dates[-1], "bars": len(prices),
                     "selected_parameters": robust["selected"],
                     "benchmark_diagnostics": diagnostics,
                     "cost_sensitivity": stress,
+                    "trade_execution_audit": audit,
                 }
         st.session_state["benchmark_diagnostics_payload"] = payload
     except Exception as exc:
@@ -134,5 +146,30 @@ if payload:
     st.download_button(
         "下载完整诊断 JSON", data=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
         file_name="atlas_benchmark_regime_diagnostics.json", mime="application/json",
+        use_container_width=True,
+    )
+
+    st.subheader("逐笔交易与信号时点审计（留出集）")
+    for symbol, item in payload["results"].items():
+        audit = item["trade_execution_audit"]
+        status = "通过" if audit["signal_timing_audit"]["passed"] else "未通过"
+        st.markdown(f"**{symbol} · 信号时点检查：{status}**")
+        st.json(audit["summary"])
+        if audit["signal_timing_audit"]["timing_mismatches"]:
+            st.error("发现信号时点异常，请检查审计明细。")
+            st.dataframe(pd.DataFrame(audit["signal_timing_audit"]["timing_mismatches"]), use_container_width=True, hide_index=True)
+        else:
+            st.success("没有发现成交动作与前序收盘价信号不一致的情况。")
+        st.dataframe(pd.DataFrame(audit["trades"]), use_container_width=True, hide_index=True)
+    audit_payload = {
+        "paper_only": True,
+        "note": "仅审计独立留出集；信号只使用成交日之前的收盘价，按当日收盘价加减滑点成交。",
+        "results": {symbol: item["trade_execution_audit"] for symbol, item in payload["results"].items()},
+    }
+    st.download_button(
+        "下载逐笔交易审计 JSON",
+        data=json.dumps(audit_payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        file_name="atlas_trade_execution_audit.json",
+        mime="application/json",
         use_container_width=True,
     )
