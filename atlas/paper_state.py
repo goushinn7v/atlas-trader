@@ -1,19 +1,78 @@
-"""Best-effort local persistence for the paper-only dashboard.
+"""Paper-account persistence.
 
-Streamlit Community Cloud local storage is ephemeral; this survives reruns and
-ordinary process restarts on the same filesystem, but is not a durable database.
+Supabase is the durable backend. Local JSON is only a best-effort fallback on
+Streamlit Community Cloud and must never be presented as durable storage.
+Configure ATLAS_SUPABASE_URL and ATLAS_SUPABASE_SERVICE_ROLE_KEY in Streamlit
+Secrets, and create the table described in README.md.
 """
 import json
 import os
 from pathlib import Path
+
+import requests
+import streamlit as st
 from atlas.models import Fill, Position
 
 STATE_PATH = Path(os.environ.get("ATLAS_PAPER_STATE_PATH", "/tmp/atlas_trader_paper_state.json"))
+ACCOUNT_ID = "default"
+TIMEOUT = 15
 
 
-def save_state(broker, demo_run_completed: bool) -> None:
-    payload = {
-        "version": 1,
+def _secrets():
+    try:
+        return st.secrets
+    except Exception:
+        return {}
+
+
+def _supabase_config():
+    secrets = _secrets()
+    url = str(secrets.get("ATLAS_SUPABASE_URL", os.environ.get("ATLAS_SUPABASE_URL", ""))).strip().rstrip("/")
+    key = str(secrets.get("ATLAS_SUPABASE_SERVICE_ROLE_KEY", os.environ.get("ATLAS_SUPABASE_SERVICE_ROLE_KEY", ""))).strip()
+    return url, key
+
+
+def storage_status():
+    url, key = _supabase_config()
+    if url and key:
+        return {"durable": True, "backend": "Supabase", "message": "已配置云端持久化数据库。"}
+    return {"durable": False, "backend": "临时本地文件", "message": "尚未配置 Supabase；当前仅使用云端临时文件，容器重启/重新部署可能丢失账户。请先配置数据库后再把此账户用于长期模拟记录。"}
+
+
+def _headers(key):
+    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "resolution=merge-duplicates,return=minimal"}
+
+
+def _remote_load():
+    url, key = _supabase_config()
+    if not (url and key):
+        return None
+    response = requests.get(
+        f"{url}/rest/v1/paper_accounts",
+        params={"account_id": f"eq.{ACCOUNT_ID}", "select": "state", "limit": "1"},
+        headers=_headers(key), timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return rows[0]["state"] if rows else None
+
+
+def _remote_save(payload):
+    url, key = _supabase_config()
+    if not (url and key):
+        return False
+    response = requests.post(
+        f"{url}/rest/v1/paper_accounts?on_conflict=account_id",
+        json={"account_id": ACCOUNT_ID, "state": payload},
+        headers=_headers(key), timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    return True
+
+
+def _serialize(broker, demo_run_completed):
+    return {
+        "version": 2,
         "cash": broker.cash,
         "slippage_bps": broker.slippage_bps,
         "fee_rate": broker.fee_rate,
@@ -23,6 +82,30 @@ def save_state(broker, demo_run_completed: bool) -> None:
         "idempotency_keys": {k: v.order_id for k, v in broker._idempotency_keys.items()},
         "demo_run_completed": bool(demo_run_completed),
     }
+
+
+def _restore(payload, broker_factory):
+    if payload.get("version") not in (1, 2):
+        raise ValueError("Unsupported paper state version")
+    broker = broker_factory(
+        starting_cash=float(payload["cash"]),
+        slippage_bps=float(payload["slippage_bps"]),
+        fee_rate=float(payload["fee_rate"]),
+    )
+    broker.realized_pnl = float(payload["realized_pnl"])
+    broker.positions = {k: Position.model_validate(v) for k, v in payload["positions"].items()}
+    broker.fills = [Fill.model_validate(v) for v in payload["fills"]]
+    fills_by_id = {f.order_id: f for f in broker.fills}
+    broker._idempotency_keys = {
+        k: fills_by_id[v] for k, v in payload.get("idempotency_keys", {}).items() if v in fills_by_id
+    }
+    return broker, bool(payload.get("demo_run_completed", False))
+
+
+def save_state(broker, demo_run_completed: bool) -> None:
+    payload = _serialize(broker, demo_run_completed)
+    if _remote_save(payload):
+        return
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     temp = STATE_PATH.with_suffix(STATE_PATH.suffix + ".tmp")
     temp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -30,25 +113,19 @@ def save_state(broker, demo_run_completed: bool) -> None:
 
 
 def load_state(broker_factory):
-    if not STATE_PATH.exists():
-        return broker_factory(), False
     try:
+        payload = _remote_load()
+        if payload is not None:
+            return _restore(payload, broker_factory)
+        # If remote storage is configured but empty, start one clean account and
+        # immediately persist it; never fall back to a stale local snapshot.
+        if storage_status()["durable"]:
+            broker, completed = broker_factory(), False
+            save_state(broker, completed)
+            return broker, completed
+        if not STATE_PATH.exists():
+            return broker_factory(), False
         payload = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        if payload.get("version") != 1:
-            raise ValueError("Unsupported paper state version")
-        broker = broker_factory(
-            starting_cash=float(payload["cash"]),
-            slippage_bps=float(payload["slippage_bps"]),
-            fee_rate=float(payload["fee_rate"]),
-        )
-        broker.realized_pnl = float(payload["realized_pnl"])
-        broker.positions = {k: Position.model_validate(v) for k, v in payload["positions"].items()}
-        broker.fills = [Fill.model_validate(v) for v in payload["fills"]]
-        fills_by_id = {f.order_id: f for f in broker.fills}
-        broker._idempotency_keys = {
-            k: fills_by_id[v] for k, v in payload["idempotency_keys"].items() if v in fills_by_id
-        }
-        return broker, bool(payload.get("demo_run_completed", False))
-    except Exception:
-        # Fail closed: do not silently overwrite a corrupt state or create new fills.
-        raise RuntimeError(f"模拟账户持久化文件损坏或无法读取：{STATE_PATH}。请先备份后再手动处理。")
+        return _restore(payload, broker_factory)
+    except Exception as exc:
+        raise RuntimeError(f"模拟账户读取/保存失败，已停止加载以避免覆盖数据：{exc}") from exc
