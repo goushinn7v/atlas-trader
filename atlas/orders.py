@@ -1,5 +1,6 @@
 """Deterministic paper-order lifecycle manager; never routes live orders."""
 from dataclasses import dataclass, field
+from copy import deepcopy
 from datetime import datetime, timezone
 from enum import Enum
 from threading import RLock
@@ -48,11 +49,38 @@ class PaperOrder:
 
 class PaperOrderManager:
     """In-memory order state machine backed exclusively by PaperBroker."""
-    def __init__(self, broker: PaperBroker):
+    def __init__(self, broker: PaperBroker, on_change=None):
         self.broker = broker
+        self._on_change = on_change
         self._orders: dict[str, PaperOrder] = {}
         self._lock = RLock()
         broker._paper_order_manager = self
+
+    def _commit(self, client_order_id: str, mutation):
+        """Apply one state transition and persist it; roll back memory on failure."""
+        orders_before = deepcopy(self._orders)
+        broker_before = {
+            "cash": self.broker.cash,
+            "positions": deepcopy(self.broker.positions),
+            "realized_pnl": self.broker.realized_pnl,
+            "fills": deepcopy(self.broker.fills),
+            "idempotency_keys": deepcopy(self.broker._idempotency_keys),
+        }
+        try:
+            order = mutation()
+            if self._on_change is not None:
+                self._on_change(self.broker)
+            return order
+        except Exception as exc:
+            self._orders = orders_before
+            self.broker.cash = broker_before["cash"]
+            self.broker.positions = broker_before["positions"]
+            self.broker.realized_pnl = broker_before["realized_pnl"]
+            self.broker.fills = broker_before["fills"]
+            self.broker._idempotency_keys = broker_before["idempotency_keys"]
+            raise RuntimeError(
+                f"订单 {client_order_id} 状态变更未能可靠存档，已回滚本次内存变更。"
+            ) from exc
 
     def submit(self, request: OrderRequest, client_order_id: str) -> PaperOrder:
         if not client_order_id or not client_order_id.strip():
@@ -63,76 +91,88 @@ class PaperOrderManager:
                 if existing.request.model_dump() != request.model_dump():
                     raise ValueError("client_order_id already exists for a different order.")
                 return existing
-            order = PaperOrder(client_order_id=client_order_id, request=request,
-                               broker_order_id=f"paper-{uuid4()}")
-            order.status = OrderStatus.SUBMITTED
-            order.updated_at = _now()
-            self._orders[client_order_id] = order
-            return order
+            def mutation():
+                order = PaperOrder(client_order_id=client_order_id, request=request,
+                                   broker_order_id=f"paper-{uuid4()}")
+                order.status = OrderStatus.SUBMITTED
+                order.updated_at = _now()
+                self._orders[client_order_id] = order
+                return order
+            return self._commit(client_order_id, mutation)
 
     def apply_fill(self, client_order_id: str, quantity: float,
                    price: float | None = None) -> PaperOrder:
         with self._lock:
-            order = self._get(client_order_id)
-            if order.status not in {OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED}:
-                raise ValueError(f"Cannot fill order in {order.status.value} state.")
-            if quantity <= 0 or quantity > order.remaining_quantity + 1e-12:
-                raise ValueError("Fill quantity must be positive and no greater than remaining quantity.")
-            req = order.request
-            fill_request = req.model_copy(update={
-                "quantity": quantity,
-                "reference_price": price if price is not None else req.reference_price,
-            })
-            fill = self.broker.execute(
-                fill_request,
-                idempotency_key=f"paper-order:{client_order_id}:fill:{len(order.fills) + 1}",
-            )
-            old_notional = (order.average_fill_price or 0.0) * order.filled_quantity
-            order.filled_quantity += fill.quantity
-            order.average_fill_price = (old_notional + fill.quantity * fill.price) / order.filled_quantity
-            order.fills.append(fill)
-            order.status = (OrderStatus.FILLED if order.remaining_quantity <= 1e-12
-                            else OrderStatus.PARTIALLY_FILLED)
-            order.updated_at = _now()
-            return order
+            def mutation():
+                order = self._get(client_order_id)
+                if order.status not in {OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED}:
+                    raise ValueError(f"Cannot fill order in {order.status.value} state.")
+                if quantity <= 0 or quantity > order.remaining_quantity + 1e-12:
+                    raise ValueError("Fill quantity must be positive and no greater than remaining quantity.")
+                req = order.request
+                fill_request = req.model_copy(update={
+                    "quantity": quantity,
+                    "reference_price": price if price is not None else req.reference_price,
+                })
+                fill = self.broker.execute(
+                    fill_request,
+                    idempotency_key=f"paper-order:{client_order_id}:fill:{len(order.fills) + 1}",
+                )
+                old_notional = (order.average_fill_price or 0.0) * order.filled_quantity
+                order.filled_quantity += fill.quantity
+                order.average_fill_price = (old_notional + fill.quantity * fill.price) / order.filled_quantity
+                order.fills.append(fill)
+                order.status = (OrderStatus.FILLED if order.remaining_quantity <= 1e-12
+                                else OrderStatus.PARTIALLY_FILLED)
+                order.updated_at = _now()
+                return order
 
+            return self._commit(client_order_id, mutation)
     def request_cancel(self, client_order_id: str) -> PaperOrder:
         with self._lock:
-            order = self._get(client_order_id)
-            if order.status not in {OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED}:
-                raise ValueError(f"Cannot cancel order in {order.status.value} state.")
-            order.status = OrderStatus.CANCEL_PENDING
-            order.updated_at = _now()
-            return order
+            def mutation():
+                order = self._get(client_order_id)
+                if order.status not in {OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED}:
+                    raise ValueError(f"Cannot cancel order in {order.status.value} state.")
+                order.status = OrderStatus.CANCEL_PENDING
+                order.updated_at = _now()
+                return order
 
+            return self._commit(client_order_id, mutation)
     def confirm_cancel(self, client_order_id: str) -> PaperOrder:
         with self._lock:
-            order = self._get(client_order_id)
-            if order.status != OrderStatus.CANCEL_PENDING:
-                raise ValueError("Order is not awaiting cancellation.")
-            order.status = OrderStatus.CANCELLED
-            order.updated_at = _now()
-            return order
+            def mutation():
+                order = self._get(client_order_id)
+                if order.status != OrderStatus.CANCEL_PENDING:
+                    raise ValueError("Order is not awaiting cancellation.")
+                order.status = OrderStatus.CANCELLED
+                order.updated_at = _now()
+                return order
 
+            return self._commit(client_order_id, mutation)
     def reject(self, client_order_id: str, reason: str) -> PaperOrder:
         with self._lock:
-            order = self._get(client_order_id)
-            if order.status != OrderStatus.SUBMITTED:
-                raise ValueError(f"Cannot reject order in {order.status.value} state.")
-            order.status = OrderStatus.REJECTED
-            order.reject_reason = reason.strip() or "Rejected by paper simulator."
-            order.updated_at = _now()
-            return order
+            def mutation():
+                order = self._get(client_order_id)
+                if order.status != OrderStatus.SUBMITTED:
+                    raise ValueError(f"Cannot reject order in {order.status.value} state.")
+                order.status = OrderStatus.REJECTED
+                order.reject_reason = reason.strip() or "Rejected by paper simulator."
+                order.updated_at = _now()
+                return order
 
+            return self._commit(client_order_id, mutation)
     def expire(self, client_order_id: str) -> PaperOrder:
         with self._lock:
-            order = self._get(client_order_id)
-            if order.status not in {OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED}:
-                raise ValueError(f"Cannot expire order in {order.status.value} state.")
-            order.status = OrderStatus.EXPIRED
-            order.updated_at = _now()
-            return order
+            def mutation():
+                order = self._get(client_order_id)
+                if order.status not in {OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED}:
+                    raise ValueError(f"Cannot expire order in {order.status.value} state.")
+                order.status = OrderStatus.EXPIRED
+                order.updated_at = _now()
+                return order
 
+            return self._commit(client_order_id, mutation)
     def get(self, client_order_id: str) -> PaperOrder:
         with self._lock:
             return self._get(client_order_id)
