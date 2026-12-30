@@ -11,6 +11,23 @@ from atlas.paper_broker import PaperBroker
 from atlas.demo import run_demo
 from atlas.risk import RiskManager, RiskConfig
 from atlas.backtest import run_sma_backtest, make_demo_prices
+import inspect
+
+
+def build_risk_manager():
+    """Build risk config compatibly across cloud module versions."""
+    values = {
+        "max_trade_notional": 500,
+        "max_gross_exposure": 5000,
+        "max_open_positions": 5,
+        "min_confidence": 0.20,
+        "max_daily_loss_pct": 0.02,
+    }
+    supported = inspect.signature(RiskConfig).parameters
+    config = RiskConfig(**{k: v for k, v in values.items() if k in supported})
+    if not hasattr(config, "max_daily_loss_pct"):
+        config.max_daily_loss_pct = 0.02
+    return RiskManager(config)
 
 st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
@@ -21,9 +38,7 @@ if "broker" not in st.session_state:
 if "last_result" not in st.session_state:
     st.session_state.last_result = None
 if "risk_manager" not in st.session_state:
-    st.session_state.risk_manager = RiskManager(RiskConfig(
-        max_trade_notional=500, max_gross_exposure=5000, max_open_positions=5,
-        min_confidence=0.20, max_daily_loss_pct=0.02))
+    st.session_state.risk_manager = build_risk_manager()
 if "backtest_result" not in st.session_state:
     st.session_state.backtest_result = None
 
@@ -43,9 +58,7 @@ with right:
     if st.button("重置模拟账户", use_container_width=True):
         st.session_state.broker = PaperBroker(starting_cash=100000, slippage_bps=5, fee_rate=0.001)
         st.session_state.last_result = None
-        st.session_state.risk_manager = RiskManager(RiskConfig(
-            max_trade_notional=500, max_gross_exposure=5000, max_open_positions=5,
-            min_confidence=0.20, max_daily_loss_pct=0.02))
+        st.session_state.risk_manager = build_risk_manager()
         st.rerun()
 
 result = st.session_state.last_result
