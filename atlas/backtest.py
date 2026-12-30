@@ -15,6 +15,10 @@ class BacktestResult:
     fees_paid: float
     buy_hold_return_pct: float
     excess_return_pct: float
+    annualized_return_pct: float
+    annualized_volatility_pct: float
+    sharpe_ratio: float
+    periods_per_year: int
     equity_curve: list[dict]
     trades_log: list[dict]
 
@@ -25,7 +29,8 @@ class BacktestResult:
 def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None,
                      initial_cash: float = 10000.0, fast_window: int = 5,
                      slow_window: int = 20, fee_rate: float = 0.001,
-                     slippage_bps: float = 5.0) -> BacktestResult:
+                     slippage_bps: float = 5.0,
+                     periods_per_year: int = 252) -> BacktestResult:
     px = [float(x) for x in prices]
     if fast_window < 2 or slow_window <= fast_window:
         raise ValueError("Require 2 <= fast_window < slow_window.")
@@ -44,6 +49,8 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError("Cash must be positive; fee and slippage cannot be negative.")
     if fee_rate >= 1:
         raise ValueError("Fee rate must be below 1 (100%).")
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or periods_per_year <= 0:
+        raise ValueError("Periods per year must be a positive integer.")
     if slippage_bps >= 10000:
         raise ValueError("Slippage must be below 10000 basis points to keep sell prices positive.")
     labels = [str(value).strip() for value in dates] if dates is not None else [f"{i:0{len(str(len(px)))}d}" for i in range(len(px))]
@@ -102,10 +109,22 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
     bh_final = bh_qty * px[-1]
     bh_return = (bh_final / initial_cash - 1) * 100
     strategy_return = (final_equity / initial_cash - 1) * 100
+    period_returns = []
+    previous_equity = float(initial_cash)
+    for point in curve:
+        current_equity = float(point["equity"])
+        period_returns.append(current_equity / previous_equity - 1)
+        previous_equity = current_equity
+    annualized_return = ((final_equity / initial_cash) ** (periods_per_year / len(period_returns)) - 1) * 100
+    mean_return = sum(period_returns) / len(period_returns)
+    variance = sum((value - mean_return) ** 2 for value in period_returns) / (len(period_returns) - 1) if len(period_returns) > 1 else 0.0
+    annualized_volatility = math.sqrt(max(0.0, variance)) * math.sqrt(periods_per_year) * 100
+    sharpe = (mean_return / math.sqrt(variance) * math.sqrt(periods_per_year)) if variance > 0 else 0.0
     return BacktestResult(float(initial_cash), final_equity,
         strategy_return, max_dd * 100,
         len(closed_pnls), (sum(p > 0 for p in closed_pnls) / len(closed_pnls) * 100) if closed_pnls else 0.0,
-        fees, bh_return, strategy_return - bh_return, curve, log)
+        fees, bh_return, strategy_return - bh_return, annualized_return,
+        annualized_volatility, sharpe, periods_per_year, curve, log)
 
 
 def make_demo_prices(n: int = 240) -> tuple[list[str], list[float]]:
