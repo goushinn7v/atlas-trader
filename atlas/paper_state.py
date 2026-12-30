@@ -51,7 +51,21 @@ def _remote_load():
         params={"account_id": f"eq.{ACCOUNT_ID}", "select": "state", "limit": "1"},
         headers=_headers(key), timeout=TIMEOUT,
     )
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        # Surface a safe diagnostic without exposing request headers or secrets.
+        detail = ""
+        try:
+            body = response.json()
+            detail = str(body.get("message") or body.get("hint") or body.get("code") or "")
+        except Exception:
+            detail = ""
+        detail = " ".join(detail.split())[:240]
+        raise RuntimeError(
+            f"Supabase 读取失败（HTTP {response.status_code}）"
+            + (f"：{detail}" if detail else "。请检查 Project URL、Secret key 和 atlas_paper_state 表。")
+        ) from exc
     rows = response.json()
     return rows[0]["state"] if rows else None
 
