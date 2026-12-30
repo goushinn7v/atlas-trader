@@ -7,6 +7,8 @@ from atlas.paper_state import load_state, save_state
 def test_paper_state_round_trip_and_run_lock(tmp_path, monkeypatch):
     state_file = tmp_path / "paper.json"
     monkeypatch.setattr("atlas.paper_state.STATE_PATH", state_file)
+    # Keep this filesystem round-trip test isolated from any real cloud secrets.
+    monkeypatch.setattr("atlas.paper_state._supabase_config", lambda: ("", ""))
     broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
     asset = Asset(symbol="PERSIST", asset_class=AssetClass.STOCK, venue="paper")
     order = OrderRequest(asset=asset, side=Side.BUY, quantity=2,
