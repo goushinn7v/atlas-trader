@@ -66,21 +66,28 @@ class PaperOrderManager:
             "fills": deepcopy(self.broker.fills),
             "idempotency_keys": deepcopy(self.broker._idempotency_keys),
         }
-        try:
-            order = mutation()
-            if self._on_change is not None:
-                self._on_change(self.broker)
-            return order
-        except Exception as exc:
+        def rollback():
             self._orders = orders_before
             self.broker.cash = broker_before["cash"]
             self.broker.positions = broker_before["positions"]
             self.broker.realized_pnl = broker_before["realized_pnl"]
             self.broker.fills = broker_before["fills"]
             self.broker._idempotency_keys = broker_before["idempotency_keys"]
+
+        try:
+            order = mutation()
+        except Exception:
+            rollback()
+            raise
+        try:
+            if self._on_change is not None:
+                self._on_change(self.broker)
+        except Exception as exc:
+            rollback()
             raise RuntimeError(
                 f"订单 {client_order_id} 状态变更未能可靠存档，已回滚本次内存变更。"
             ) from exc
+        return order
 
     def submit(self, request: OrderRequest, client_order_id: str) -> PaperOrder:
         if not client_order_id or not client_order_id.strip():
