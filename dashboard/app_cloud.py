@@ -16,7 +16,7 @@ import inspect
 from datetime import date, timedelta
 import importlib
 import atlas.market_data as market_data
-from atlas.research import walk_forward_sma, fee_sensitivity, slippage_sensitivity, compare_strategies
+from atlas.research import walk_forward_sma, fee_sensitivity, compare_strategies
 
 
 def build_risk_manager():
@@ -408,6 +408,7 @@ if st.session_state.get("backtest_prices") is not None:
         slip_values = st.multiselect("测试单边滑点（基点）", [0.0, 2.5, 5.0, 10.0, 20.0, 50.0], default=[0.0, 2.5, 5.0, 10.0, 20.0], key="slippage_sensitivity_values")
         if st.button("运行滑点敏感性分析", use_container_width=True, disabled=not slip_values):
             try:
+                from atlas.research import slippage_sensitivity
                 rows = slippage_sensitivity(
                     st.session_state.backtest_prices, st.session_state.backtest_dates,
                     fast_window=int(fast_window), slow_window=int(slow_window),
