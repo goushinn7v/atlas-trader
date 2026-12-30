@@ -61,9 +61,16 @@ except Exception as exc:
     st.stop()
 
 if "broker" not in st.session_state:
-    restored_broker, restored_demo_done = load_state(
-        lambda **kwargs: PaperBroker(**kwargs)
-    )
+    try:
+        restored_broker, restored_demo_done = load_state(
+            lambda **kwargs: PaperBroker(**kwargs)
+        )
+    except Exception as exc:
+        # Render a safe, actionable storage diagnostic in the app instead of
+        # allowing Streamlit Cloud to redact the useful exception.
+        st.error("模拟账户云端存储连接失败。未重置或覆盖账户数据。")
+        st.code(f"{type(exc).__name__}: {exc}")
+        st.stop()
     st.session_state.broker = restored_broker
     st.session_state.demo_run_completed = restored_demo_done
 if "last_result" not in st.session_state:
