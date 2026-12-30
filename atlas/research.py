@@ -194,3 +194,35 @@ def compare_strategies(
         "rows": sorted(rows, key=lambda row: row["total_return_pct"], reverse=True),
         "note": "全样本对照仅用于描述；买入持有回撤和夏普未在此实现，不应与策略风险指标混为一谈。策略排序不构成未来表现预测。",
     }
+
+
+def slippage_sensitivity(
+    prices: Iterable[float],
+    dates: Iterable[str] | None = None,
+    fast_window: int = 5,
+    slow_window: int = 20,
+    slippage_values_bps: Iterable[float] = (0.0, 2.5, 5.0, 10.0, 20.0),
+    fee_rate: float = 0.001,
+    initial_cash: float = 10_000.0,
+    periods_per_year: int = 252,
+) -> list[dict]:
+    """Re-run identical strategy parameters under alternative one-way slippage."""
+    px = [float(value) for value in prices]
+    labels = list(dates) if dates is not None else None
+    rows = []
+    for bps in slippage_values_bps:
+        result = run_sma_backtest(
+            px, labels, initial_cash=initial_cash,
+            fast_window=fast_window, slow_window=slow_window,
+            fee_rate=fee_rate, slippage_bps=float(bps),
+            periods_per_year=periods_per_year,
+        )
+        rows.append({
+            "slippage_bps_one_way": float(bps),
+            "total_return_pct": result.total_return_pct,
+            "max_drawdown_pct": result.max_drawdown_pct,
+            "trades": result.trades,
+            "fees_paid": result.fees_paid,
+            "sharpe_ratio": result.sharpe_ratio,
+        })
+    return rows
