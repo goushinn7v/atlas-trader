@@ -207,6 +207,53 @@ def export_state(broker, demo_run_completed: bool) -> str:
     return json.dumps(document, ensure_ascii=False, indent=2)
 
 
+def _validate_restored_account(broker, payload):
+    """Fail closed when a restored paper account contains inconsistent ledgers."""
+    import math
+
+    numeric_values = {
+        "cash": broker.cash,
+        "realized_pnl": broker.realized_pnl,
+        "slippage_bps": broker.slippage_bps,
+        "fee_rate": broker.fee_rate,
+    }
+    for name, value in numeric_values.items():
+        if not math.isfinite(value):
+            raise ValueError(f"Persisted account field {name} is not finite.")
+    if broker.cash < -1e-9 or broker.slippage_bps < 0 or broker.fee_rate < 0:
+        raise ValueError("Persisted account cash or execution costs are invalid.")
+
+    for key, position in broker.positions.items():
+        expected_key = f"{position.asset.asset_class.value}:{position.asset.symbol}"
+        if key != expected_key:
+            raise ValueError(f"Persisted position key mismatch: {key}.")
+        values = (position.quantity, position.average_price, position.market_price)
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError(f"Persisted position {key} contains non-finite values.")
+        if position.quantity <= 0 or position.average_price <= 0 or position.market_price <= 0:
+            raise ValueError(f"Persisted position {key} contains non-positive values.")
+
+    fill_ids = [fill.order_id for fill in broker.fills]
+    if any(not fill_id for fill_id in fill_ids) or len(fill_ids) != len(set(fill_ids)):
+        raise ValueError("Persisted broker fills contain missing or duplicate IDs.")
+    for fill in broker.fills:
+        if not all(math.isfinite(value) for value in (fill.quantity, fill.price, fill.fee)):
+            raise ValueError("Persisted broker fill contains non-finite values.")
+        if fill.quantity <= 0 or fill.price <= 0 or fill.fee < 0:
+            raise ValueError("Persisted broker fill contains invalid quantity, price, or fee.")
+
+    for idempotency_key, fill in broker._idempotency_keys.items():
+        if not idempotency_key or fill.order_id not in set(fill_ids):
+            raise ValueError("Persisted idempotency key references a missing fill.")
+
+    manager = getattr(broker, "_paper_order_manager", None)
+    if manager is not None:
+        report = manager.reconcile()
+        if not report["matches"]:
+            codes = sorted({issue["code"] for issue in report["issues"]})
+            raise ValueError("Persisted order/fill ledgers do not reconcile: " + ", ".join(codes))
+
+
 def _restore(payload, broker_factory):
     # Import models lazily to avoid package initialization cycles in cloud reloads.
     from atlas.models import Fill, Position
@@ -228,6 +275,7 @@ def _restore(payload, broker_factory):
         from atlas.orders import PaperOrderManager
         manager = PaperOrderManager(broker)
         manager.restore_state(payload["orders"])
+    _validate_restored_account(broker, payload)
     return broker, bool(payload.get("demo_run_completed", False))
 
 
