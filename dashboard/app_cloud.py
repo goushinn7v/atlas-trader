@@ -14,7 +14,8 @@ from atlas.risk import RiskManager, RiskConfig
 from atlas.backtest import run_sma_backtest, make_demo_prices
 import inspect
 from datetime import date, timedelta
-from atlas.market_data import fetch_historical_daily
+import importlib
+import atlas.market_data as market_data
 from atlas.research import walk_forward_sma, fee_sensitivity, compare_strategies
 
 
@@ -280,7 +281,8 @@ with st.expander("回测参数", expanded=True):
 if st.button("运行策略回测", type="primary", use_container_width=True):
     try:
         if data_mode.startswith("免费历史行情"):
-            raw = fetch_historical_daily(market, symbol, start_date, end_date)
+            importlib.reload(market_data)
+            raw = market_data.fetch_historical_daily(market, symbol, start_date, end_date)
             bt_dates = raw["date"].astype(str).tolist()
             bt_prices = pd.to_numeric(raw["close"], errors="raise").tolist()
             data_label = f"{raw.attrs.get('source', market)} · {symbol.upper()} · {bt_dates[0]} 至 {bt_dates[-1]} · {len(raw)} 根日线"
