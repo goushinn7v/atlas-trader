@@ -36,7 +36,7 @@ st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
 st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY")
 
-from atlas.paper_state import load_state, save_state
+from atlas.paper_state import load_state, save_state, storage_status
 
 if "broker" not in st.session_state:
     restored_broker, restored_demo_done = load_state(
@@ -57,6 +57,11 @@ if "backtest_result" not in st.session_state:
 
 broker = st.session_state.broker
 st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
+_persist = storage_status()
+if _persist["durable"]:
+    st.success("账户存储：Supabase 云端持久化已配置。")
+else:
+    st.error("账户存储尚未持久化：" + _persist["message"])
 c1, c2, c3 = st.columns(3)
 c1.metric("账户权益", f"{broker.portfolio().equity:,.2f}")
 c2.metric("可用现金", f"{broker.portfolio().cash:,.2f}")
