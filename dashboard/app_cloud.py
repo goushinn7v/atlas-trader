@@ -367,17 +367,31 @@ if st.session_state.get("backtest_prices") is not None:
         step_size = wf3.number_input("滚动步长（根；不得小于测试窗口）", min_value=int(test_size), max_value=max(int(test_size), total_bars), value=int(test_size), step=1, key="wf_step")
         if st.button("运行滚动样本外验证", use_container_width=True):
             try:
-                wf = walk_forward_sma(
+                # Refresh the dependency and research module in order so the
+                # current session cannot call a stale walk_forward_sma object.
+                backtest_module = importlib.import_module("atlas.backtest")
+                importlib.reload(backtest_module)
+                research_module = importlib.import_module("atlas.research")
+                research_module = importlib.reload(research_module)
+                wf = research_module.walk_forward_sma(
                     st.session_state.backtest_prices, st.session_state.backtest_dates,
                     initial_cash=research_params["initial_cash"],
                     train_size=int(train_size), test_size=int(test_size), step_size=int(step_size),
                     fee_rate=research_params["fee_rate"],
                     slippage_bps=research_params["slippage_bps"],
                     periods_per_year=research_params["periods_per_year"])
+                if "audit" not in wf or not isinstance(wf.get("audit"), dict):
+                    raise RuntimeError("当前研究模块未返回交易审计字段；请稍后重新加载应用。")
                 st.session_state.walk_forward_result = wf
+                st.session_state.walk_forward_result_version = "trade-audit-r1"
             except Exception as exc:
                 st.error(f"样本外验证未能运行：{exc}")
         wf = st.session_state.get("walk_forward_result")
+        if wf and ("audit" not in wf or st.session_state.get("walk_forward_result_version") != "trade-audit-r1"):
+            st.session_state.pop("walk_forward_result", None)
+            st.session_state.pop("walk_forward_result_version", None)
+            wf = None
+            st.warning("检测到旧版样本外验证缓存，已安全丢弃旧分析结果（未影响模拟账户）。请重新点击“运行滚动样本外验证”生成包含交易审计的新结果。")
         if wf:
             m1, m2, m3 = st.columns(3)
             m1.metric("测试折数", str(wf["fold_count"]))
