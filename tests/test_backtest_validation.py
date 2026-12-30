@@ -24,3 +24,9 @@ def test_rejects_slippage_that_would_make_sell_price_non_positive():
     _, prices = make_demo_prices(40)
     with pytest.raises(ValueError, match="below 10000"):
         run_sma_backtest(prices, slippage_bps=10000)
+
+
+def test_rejects_fee_rate_at_or_above_one():
+    _, prices = make_demo_prices(40)
+    with pytest.raises(ValueError, match="below 1"):
+        run_sma_backtest(prices, fee_rate=1.0)
