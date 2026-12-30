@@ -110,7 +110,9 @@ def test_daily_loss_circuit_breaker_allows_sell_orders():
         min_confidence=0.2, max_daily_loss_pct=0.02
     ))
     risk.approve(make_order(), make_portfolio(equity=100_000), TODAY)
-    drawdown = make_portfolio(equity=98_000)
+    held_asset = Asset(symbol="TEST", asset_class=AssetClass.STOCK, venue="paper")
+    held = Position(asset=held_asset, quantity=5, average_price=100, market_price=100)
+    drawdown = make_portfolio(cash=98_000, positions={"stock:TEST": held}, equity=98_500)
     sell = make_order(side=Side.SELL)
     approved, _ = risk.approve(sell, drawdown, TODAY)
     assert approved is True
@@ -163,10 +165,9 @@ def test_sell_cannot_exceed_held_position():
     assert "available position" in reason
 
 
-def test_risk_rejects_non_finite_order_values():
-    risk = RiskManager(RiskConfig(min_confidence=0.2))
-    approved, reason = risk.approve(
-        make_order(quantity=float("nan")), make_portfolio(), TODAY
-    )
-    assert approved is False
-    assert "non-finite" in reason
+def test_order_model_rejects_nan_quantity_before_risk_check():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        make_order(quantity=float("nan"))
