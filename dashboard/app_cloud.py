@@ -283,7 +283,7 @@ if st.button("运行策略回测", type="primary", use_container_width=True):
             raw = fetch_historical_daily(market, symbol, start_date, end_date)
             bt_dates = raw["date"].astype(str).tolist()
             bt_prices = pd.to_numeric(raw["close"], errors="raise").tolist()
-            data_label = f"{market} · {symbol.upper()} · {bt_dates[0]} 至 {bt_dates[-1]} · {len(raw)} 根日线"
+            data_label = f"{raw.attrs.get('source', market)} · {symbol.upper()} · {bt_dates[0]} 至 {bt_dates[-1]} · {len(raw)} 根日线"
         elif data_mode == "上传 CSV 文件":
             if uploaded is None:
                 raise ValueError("请先上传 CSV 文件。")
