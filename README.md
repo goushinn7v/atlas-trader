@@ -6,7 +6,7 @@ Modular Python starter for researching and paper-trading stocks and crypto from 
 - Paper trading only. The included broker is simulated and cannot submit live orders.
 - No exchange/broker credentials required; no withdrawals or wallet signing.
 - Live execution is intentionally not implemented.
-- Market-data adapters are not yet connected; demo data is synthetic and not live.
+- Free read-only daily historical adapters: US equities via Stooq CSV and Binance spot crypto via its unauthenticated public klines endpoint. Availability and coverage depend on third-party services.
 
 ## Features
 - Common asset, quote, signal, order, position and portfolio models.
@@ -48,3 +48,13 @@ QuantConnect LEAN is the selected future backtesting foundation but is not embed
 - Added broker-level idempotency keys and stable keys for synthetic demo signals, preventing repeat demo runs from duplicating the same fills.
 - The Streamlit cloud dashboard keeps the risk manager in session state and displays rejected orders / circuit-breaker status.
 - These controls are paper-trading safeguards only; they are not a substitute for exchange-side risk controls and have not been validated for live execution.
+
+
+## v0.4 free historical-data backtesting
+
+- Added read-only daily history adapters: US-listed symbols through Stooq CSV (for example AAPL, MSFT, SPY) and spot crypto pairs through Binance public market-data klines (for example BTCUSDT, ETHUSDT).
+- No API key, account login, broker connection, or exchange credentials are used. The adapters only issue public GET requests.
+- Dashboard supports selecting market, symbol/pair, date range, and daily close series; existing SMA backtest applies fees and slippage and shows the equity curve/trade log.
+- Binance's current unfinished UTC daily candle is excluded. The adapters validate symbol syntax, returned columns, positive prices, duplicate dates, and minimum history length.
+- Data may be incomplete, delayed, unavailable, subject to provider terms/rate limits, and is not a consolidated or guaranteed institutional-grade feed. Stooq coverage is provider-dependent; Binance spot prices represent Binance only.
+- Backtests remain paper research only. Results are not investment advice or evidence of future performance. No live trading path is included.
