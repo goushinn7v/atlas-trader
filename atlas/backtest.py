@@ -46,7 +46,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError("Fee rate must be below 1 (100%).")
     if slippage_bps >= 10000:
         raise ValueError("Slippage must be below 10000 basis points to keep sell prices positive.")
-    labels = [str(value).strip() for value in dates] if dates is not None else [str(i) for i in range(len(px))]
+    labels = [str(value).strip() for value in dates] if dates is not None else [f"{i:0{len(str(len(px)))}d}" for i in range(len(px))]
     if len(labels) != len(px):
         raise ValueError("Dates and prices must have equal lengths.")
     if any(not label for label in labels):
