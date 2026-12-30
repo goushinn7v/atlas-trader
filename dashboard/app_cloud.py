@@ -95,6 +95,22 @@ order_manager._on_change = lambda changed_broker: save_state(
     changed_broker, st.session_state.demo_run_completed
 )
 st.session_state.paper_order_manager = order_manager
+
+integrity = paper_state.account_integrity_report(
+    broker, st.session_state.demo_run_completed
+)
+st.subheader("交易前账户完整性检查")
+if integrity["passed"]:
+    st.success("账户检查通过：可以继续进行模拟分析。")
+else:
+    st.error("账户检查未通过：已阻止新一轮模拟分析，请先检查异常。")
+st.dataframe(
+    pd.DataFrame(integrity["checks"]),
+    use_container_width=True,
+    hide_index=True,
+)
+if st.button("重新执行账户完整性检查", use_container_width=True):
+    st.rerun()
 st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
 _persist = storage_status()
 if _persist["durable"]:
@@ -155,7 +171,7 @@ with st.expander("当前模拟风控参数", expanded=False):
 
 left, right = st.columns(2)
 with left:
-    if st.button("运行一轮六引擎分析", type="primary", use_container_width=True, disabled=st.session_state.demo_run_completed):
+    if st.button("运行一轮六引擎分析", type="primary", use_container_width=True, disabled=st.session_state.demo_run_completed or not integrity["passed"]):
         # Use the named parameter only when the deployed demo module supports it.
         # This avoids positional-argument mismatches during Streamlit Cloud rollouts.
         demo_params = inspect.signature(run_demo).parameters
