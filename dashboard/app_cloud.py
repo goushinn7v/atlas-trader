@@ -12,6 +12,8 @@ from atlas.demo import run_demo
 from atlas.risk import RiskManager, RiskConfig
 from atlas.backtest import run_sma_backtest, make_demo_prices
 import inspect
+from datetime import date, timedelta
+from atlas.market_data import fetch_historical_daily
 
 
 def build_risk_manager():
@@ -107,11 +109,32 @@ with st.expander("回测参数", expanded=True):
     d, e = st.columns(2)
     fee_pct = d.number_input("单边手续费（%）", min_value=0.0, max_value=2.0, value=0.10, step=0.01, key="bt_fee")
     slippage = e.number_input("单边滑点（基点）", min_value=0.0, max_value=200.0, value=5.0, step=1.0, key="bt_slip")
-    uploaded = st.file_uploader("可选：上传 CSV（date,close）", type=["csv"], key="bt_csv")
+    data_mode = st.selectbox("行情来源", [
+        "免费历史行情：美股（日线 / Stooq）",
+        "免费历史行情：加密货币（日线 / Binance）",
+        "合成演示数据（非真实行情）",
+        "上传 CSV 文件"
+    ], key="bt_data_mode")
+    market = "美股（Stooq）" if data_mode.startswith("免费历史行情：美股") else "加密货币现货（Binance 公共数据）"
+    symbol_default = "AAPL" if market.startswith("美股") else "BTCUSDT"
+    symbol = st.text_input("代码 / 交易对", value=symbol_default, key="bt_symbol")
+    date_col1, date_col2 = st.columns(2)
+    end_default = date.today() - timedelta(days=1)
+    start_default = end_default - timedelta(days=365 * 3)
+    start_date = date_col1.date_input("历史开始日期", value=start_default, key="bt_start")
+    end_date = date_col2.date_input("历史结束日期", value=end_default, key="bt_end")
+    uploaded = st.file_uploader("CSV 文件（date,close）", type=["csv"], key="bt_csv") if data_mode == "上传 CSV 文件" else None
 
 if st.button("运行策略回测", type="primary", use_container_width=True):
     try:
-        if uploaded is not None:
+        if data_mode.startswith("免费历史行情"):
+            raw = fetch_historical_daily(market, symbol, start_date, end_date)
+            bt_dates = raw["date"].astype(str).tolist()
+            bt_prices = pd.to_numeric(raw["close"], errors="raise").tolist()
+            data_label = f"{market} · {symbol.upper()} · {bt_dates[0]} 至 {bt_dates[-1]} · {len(raw)} 根日线"
+        elif data_mode == "上传 CSV 文件":
+            if uploaded is None:
+                raise ValueError("请先上传 CSV 文件。")
             raw = pd.read_csv(uploaded)
             if not {"date", "close"}.issubset(raw.columns):
                 raise ValueError("CSV 必须包含 date 和 close 两列。")
@@ -151,4 +174,4 @@ if st.session_state.backtest_result is not None:
         pd.DataFrame(bt.equity_curve).to_csv(index=False).encode("utf-8-sig"),
         file_name="atlas_backtest_equity.csv", mime="text/csv", use_container_width=True)
 
-st.caption("免费部署版可能因长时间无人访问而休眠，重启后内存中的模拟账户可能重置；不适合 7×24 小时运行。")
+st.caption("历史数据来自第三方免费公开接口，可能延迟、缺失或受服务条款/访问限制影响。美股 Stooq 和 Binance 日线仅供研究；Binance 数据不代表所有交易所价格。免费部署版可能休眠。PAPER ONLY，不连接真实账户或执行实盘订单。")
