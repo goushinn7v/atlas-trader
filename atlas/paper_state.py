@@ -195,6 +195,30 @@ def _serialize(broker, demo_run_completed):
 
 
 
+
+def account_integrity_report(broker, demo_run_completed: bool = False):
+    """Return a read-only pre-operation integrity report for the paper account."""
+    checks = []
+    try:
+        _validate_restored_account(broker, _serialize(broker, demo_run_completed))
+        checks.append({"check": "账户数值与持仓", "passed": True, "detail": "现金、参数和持仓字段有效。"})
+    except Exception as exc:
+        checks.append({"check": "账户数值与持仓", "passed": False, "detail": str(exc)})
+
+    manager = getattr(broker, "_paper_order_manager", None)
+    if manager is not None:
+        reconciliation = manager.reconcile()
+        checks.append({
+            "check": "订单与成交账本",
+            "passed": reconciliation["matches"],
+            "detail": "订单成交与模拟券商账本一致。" if reconciliation["matches"]
+                      else "发现不一致：" + ", ".join(sorted({i["code"] for i in reconciliation["issues"]})),
+        })
+    else:
+        checks.append({"check": "订单与成交账本", "passed": True, "detail": "尚无订单管理器，暂无订单需要核对。"})
+
+    return {"passed": all(item["passed"] for item in checks), "checks": checks}
+
 def export_state(broker, demo_run_completed: bool) -> str:
     """Return a portable JSON backup of the current paper account."""
     from datetime import datetime, timezone
