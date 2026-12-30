@@ -148,3 +148,31 @@ def test_restore_rejects_position_key_mismatch(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(RuntimeError, match="position key mismatch"):
         load_state(lambda **kw: PaperBroker(**kw))
+
+
+def test_account_integrity_report_passes_for_consistent_paper_account():
+    from atlas.paper_state import account_integrity_report
+    from atlas.orders import PaperOrderManager
+
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    request = OrderRequest(
+        asset=Asset(symbol="REPORT", asset_class=AssetClass.STOCK, venue="paper"),
+        side=Side.BUY, quantity=1, reference_price=100,
+        signal_engine="test", confidence=0.9,
+    )
+    manager.submit(request, "report-order")
+    manager.apply_fill("report-order", 1)
+    report = account_integrity_report(broker)
+    assert report["passed"] is True
+    assert all(check["passed"] for check in report["checks"])
+
+
+def test_account_integrity_report_blocks_inconsistent_account():
+    from atlas.paper_state import account_integrity_report
+
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+    broker.cash = float("inf")
+    report = account_integrity_report(broker)
+    assert report["passed"] is False
+    assert report["checks"][0]["passed"] is False
