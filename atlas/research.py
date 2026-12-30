@@ -34,6 +34,11 @@ class WalkForwardFold:
     warmup_end: int
     first_tradable_bar: int
     first_tradable_date: str
+    forced_exit_return_pct: float
+    forced_exit_final_equity: float
+    forced_exit_fees_paid: float
+    forced_exit_slippage_paid: float
+    forced_exit_realized_pnl: float
 
 
 def walk_forward_sma(
@@ -99,6 +104,17 @@ def walk_forward_sma(
             slow_window=chosen_slow, fee_rate=fee_rate,
             slippage_bps=slippage_bps, periods_per_year=periods_per_year,
         )
+        forced_result = run_sma_backtest(
+            px[test_start:test_end], labels[test_start:test_end],
+            initial_cash=initial_cash, fast_window=chosen_fast,
+            slow_window=chosen_slow, fee_rate=fee_rate,
+            slippage_bps=slippage_bps, periods_per_year=periods_per_year,
+            force_close_at_end=True,
+        )
+        forced_realized_pnl = sum(
+            float(trade.get("trade_pnl", 0.0))
+            for trade in forced_result.trades_log if trade["side"] == "SELL"
+        )
         buys = [trade for trade in test_result.trades_log if trade["side"] == "BUY"]
         sells = [trade for trade in test_result.trades_log if trade["side"] == "SELL"]
         open_position = len(buys) > len(sells)
@@ -119,6 +135,9 @@ def walk_forward_sma(
             test_result.slippage_paid, test_result.fees_paid + test_result.slippage_paid,
             initial_cash * test_result.total_return_pct / 100,
             test_start, warmup_end, first_tradable, labels[first_tradable],
+            forced_result.total_return_pct, forced_result.final_equity,
+            forced_result.fees_paid, forced_result.slippage_paid,
+            forced_realized_pnl,
         ))
         start += step
     if not folds:
@@ -142,6 +161,9 @@ def walk_forward_sma(
             "total_costs": sum(f.total_costs for f in folds),
             "net_pnl_sum_independent_folds": sum(f.pnl_contribution for f in folds),
             "compounded_pnl_contribution": sum(contribution_rows),
+            "forced_exit_fees_paid": sum(f.forced_exit_fees_paid for f in folds),
+            "forced_exit_slippage_paid": sum(f.forced_exit_slippage_paid for f in folds),
+            "forced_exit_realized_pnl": sum(f.forced_exit_realized_pnl for f in folds),
         },
         "fold_count": len(folds),
         "compounded_oos_return_pct": (compounded - 1) * 100,
