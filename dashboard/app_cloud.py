@@ -8,6 +8,7 @@ if str(REPO_ROOT) not in sys.path:
 import streamlit as st
 import pandas as pd
 from atlas.paper_broker import PaperBroker
+from atlas.orders import PaperOrderManager
 from atlas.demo import run_demo
 from atlas.risk import RiskManager, RiskConfig
 from atlas.backtest import run_sma_backtest, make_demo_prices
@@ -86,6 +87,14 @@ if "backtest_result" not in st.session_state:
     st.session_state.backtest_result = None
 
 broker = st.session_state.broker
+# Attach durable persistence to every order transition, including restored managers.
+order_manager = getattr(broker, "_paper_order_manager", None)
+if order_manager is None:
+    order_manager = PaperOrderManager(broker)
+order_manager._on_change = lambda changed_broker: save_state(
+    changed_broker, st.session_state.demo_run_completed
+)
+st.session_state.paper_order_manager = order_manager
 st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
 _persist = storage_status()
 if _persist["durable"]:
