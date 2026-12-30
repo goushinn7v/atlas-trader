@@ -37,7 +37,7 @@ def build_risk_manager():
 
 st.set_page_config(page_title="Atlas Trader", page_icon="📈", layout="wide")
 st.title("Atlas Trader")
-st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY · build market-fallback-r1")
+st.caption("跨市场量化交易台 · 免费云端演示版 · PAPER ONLY · build research-reload-r1")
 
 try:
     # Import the module as a whole and reload it to avoid stale attributes
@@ -408,8 +408,10 @@ if st.session_state.get("backtest_prices") is not None:
         slip_values = st.multiselect("测试单边滑点（基点）", [0.0, 2.5, 5.0, 10.0, 20.0, 50.0], default=[0.0, 2.5, 5.0, 10.0, 20.0], key="slippage_sensitivity_values")
         if st.button("运行滑点敏感性分析", use_container_width=True, disabled=not slip_values):
             try:
-                from atlas.research import slippage_sensitivity
-                rows = slippage_sensitivity(
+                # Refresh research module to avoid stale Streamlit module objects after deploy.
+                research_module = importlib.import_module("atlas.research")
+                research_module = importlib.reload(research_module)
+                rows = research_module.slippage_sensitivity(
                     st.session_state.backtest_prices, st.session_state.backtest_dates,
                     fast_window=int(fast_window), slow_window=int(slow_window),
                     slippage_values_bps=slip_values,
