@@ -1,0 +1,8 @@
+{
+  "starting_cash": 100000,
+  "max_trade_notional": 1000,
+  "max_gross_exposure": 10000,
+  "max_open_positions": 10,
+  "slippage_bps": 5,
+  "paper_mode": true
+}
