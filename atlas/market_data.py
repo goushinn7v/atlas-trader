@@ -40,6 +40,8 @@ def fetch_stooq_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
     frame = frame.dropna(subset=["date", "close"]).sort_values("date")
     frame = frame[(frame["date"].dt.date >= start) & (frame["date"].dt.date <= end)]
+    if frame["date"].duplicated().any():
+        raise ValueError("Stooq 返回了重复交易日期，已停止回测。")
     if len(frame) < 25:
         raise ValueError(f"有效日线只有 {len(frame)} 根，至少需要 25 根；请扩大日期范围。")
     if (frame["close"] <= 0).any() or frame["date"].duplicated().any():
@@ -89,15 +91,17 @@ def fetch_binance_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     ])
     frame["date"] = pd.to_datetime(frame["open_time"], unit="ms", utc=True).dt.strftime("%Y-%m-%d")
     frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
-    frame = frame[["date", "close"]].dropna().drop_duplicates("date").sort_values("date")
+    frame = frame[["date", "close"]].dropna().sort_values("date")
+    if frame["date"].duplicated().any():
+        raise ValueError("Binance 返回了重复日线，已停止回测。")
     frame = frame[(frame["date"] >= start.isoformat()) & (frame["date"] <= end.isoformat())]
     # Ignore today's still-forming candle to avoid look-ahead/incomplete-bar effects.
     today_utc = datetime.now(timezone.utc).date().isoformat()
     frame = frame[frame["date"] < today_utc]
     if len(frame) < 25:
         raise ValueError(f"有效已收盘日线只有 {len(frame)} 根，至少需要 25 根；请扩大日期范围。")
-    if (frame["close"] <= 0).any():
-        raise ValueError("行情包含非正价格，已停止回测。")
+    if (frame["close"] <= 0).any() or not frame["close"].map(lambda x: pd.notna(x) and float(x) < float("inf")).all():
+        raise ValueError("行情包含非正数或非有限价格，已停止回测。")
     return frame.reset_index(drop=True)
 
 
