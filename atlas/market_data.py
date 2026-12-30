@@ -59,7 +59,7 @@ def fetch_stooq_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
 def fetch_yahoo_daily(symbol: str, start: date, end: date) -> pd.DataFrame:
     """Fallback public daily candles from Yahoo Finance chart endpoint; no account/API key."""
     ticker = symbol.strip().upper()
-    if not re.fullmatch(r"[A-Z0-9.\\-]{1,20}", ticker):
+    if not re.fullmatch(r"[A-Z0-9.-]{1,20}", ticker):
         raise ValueError("股票代码格式不正确。")
     if start > end:
         raise ValueError("开始日期不能晚于结束日期。")
