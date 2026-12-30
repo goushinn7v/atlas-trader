@@ -1,7 +1,7 @@
 import pytest
 
 from atlas.backtest import make_demo_prices
-from atlas.research import fee_sensitivity, walk_forward_sma
+from atlas.research import compare_strategies, fee_sensitivity, walk_forward_sma
 
 
 def test_walk_forward_uses_disjoint_train_and_test_folds():
@@ -41,3 +41,18 @@ def test_walk_forward_rejects_overlapping_test_windows():
     dates, prices = make_demo_prices(240)
     with pytest.raises(ValueError, match="avoid overlapping"):
         walk_forward_sma(prices, dates, train_size=100, test_size=40, step_size=20)
+
+
+def test_strategy_comparison_includes_buy_and_hold_and_fixed_sma():
+    dates, prices = make_demo_prices(180)
+    result = compare_strategies(
+        prices, dates, parameter_pairs=((3, 15), (5, 20), (8, 30))
+    )
+    names = {row["strategy"] for row in result["rows"]}
+    assert names == {"SMA 3/15", "SMA 5/20", "SMA 8/30", "Buy and hold"}
+    assert result["rows"] == sorted(
+        result["rows"], key=lambda row: row["total_return_pct"], reverse=True
+    )
+    buy_hold = next(row for row in result["rows"] if row["strategy"] == "Buy and hold")
+    assert buy_hold["max_drawdown_pct"] is None
+    assert buy_hold["fees_paid"] > 0
