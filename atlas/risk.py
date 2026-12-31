@@ -10,6 +10,19 @@ class RiskConfig:
     max_open_positions: int = 10
     min_confidence: float = 0.60
     max_daily_loss_pct: float = 0.02
+    max_position_pct: float = 0.25
+    stop_loss_pct: float = 0.05
+    max_drawdown_pct: float = 0.10
+
+    def __post_init__(self) -> None:
+        if self.max_trade_notional <= 0 or self.max_gross_exposure <= 0:
+            raise ValueError("Notional and gross exposure limits must be positive.")
+        if self.max_open_positions < 1:
+            raise ValueError("max_open_positions must be at least 1.")
+        for name in ("min_confidence", "max_daily_loss_pct", "max_position_pct", "stop_loss_pct", "max_drawdown_pct"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"{name} must be between 0 and 1.")
 
 class RiskManager:
     """Paper-trading risk controls with a daily mark-to-market loss circuit breaker."""
@@ -18,13 +31,53 @@ class RiskManager:
         self._session_day: date | None = None
         self._session_start_equity: float | None = None
         self._circuit_breaker_tripped = False
+        self._peak_equity: float | None = None
+        self._max_drawdown_tripped = False
 
     @property
     def circuit_breaker_tripped(self) -> bool:
         return self._circuit_breaker_tripped
 
+    @property
+    def max_drawdown_tripped(self) -> bool:
+        return self._max_drawdown_tripped
+
+    def stop_loss_breaches(self, portfolio: Portfolio) -> list[dict]:
+        """Return protective-exit alerts; never submits or executes an order."""
+        threshold = self.config.stop_loss_pct
+        breaches = []
+        for position in portfolio.positions:
+            if position.average_price <= 0 or position.quantity <= 0:
+                continue
+            loss_pct = (position.average_price - position.market_price) / position.average_price
+            if loss_pct >= threshold:
+                breaches.append({
+                    "symbol": position.asset.symbol,
+                    "asset_class": position.asset.asset_class.value,
+                    "loss_pct": loss_pct,
+                    "threshold_pct": threshold,
+                    "quantity": position.quantity,
+                })
+        return breaches
+
+    def risk_snapshot(self, portfolio: Portfolio) -> dict:
+        self._peak_equity = max(self._peak_equity or portfolio.equity, portfolio.equity)
+        drawdown = ((self._peak_equity - portfolio.equity) / self._peak_equity) if self._peak_equity > 0 else 0.0
+        gross = sum(abs(p.quantity * p.market_price) for p in portfolio.positions)
+        return {
+            "equity": portfolio.equity,
+            "gross_exposure": gross,
+            "gross_exposure_pct": gross / portfolio.equity if portfolio.equity > 0 else 0.0,
+            "peak_equity": self._peak_equity,
+            "drawdown_pct": drawdown,
+            "max_drawdown_pct": self.config.max_drawdown_pct,
+            "max_drawdown_tripped": self._max_drawdown_tripped,
+            "stop_loss_breaches": self.stop_loss_breaches(portfolio),
+        }
+
     def _refresh_session(self, portfolio: Portfolio, today: date | None = None) -> None:
         today = today or date.today()
+        self._peak_equity = max(self._peak_equity or portfolio.equity, portfolio.equity)
         if self._session_day != today or self._session_start_equity is None:
             self._session_day = today
             self._session_start_equity = portfolio.equity
@@ -37,7 +90,13 @@ class RiskManager:
         loss_limit = max(0.0, start_equity * self.config.max_daily_loss_pct)
         if loss_limit > 0 and daily_loss >= loss_limit:
             self._circuit_breaker_tripped = True
+        peak = self._peak_equity or portfolio.equity
+        drawdown = (peak - portfolio.equity) / peak if peak > 0 else 0.0
+        if self.config.max_drawdown_pct > 0 and drawdown >= self.config.max_drawdown_pct:
+            self._max_drawdown_tripped = True
         # Permit sells to reduce risk, but block new buys after the circuit breaker trips.
+        if order.side.value == "buy" and self._max_drawdown_tripped:
+            return False, "Maximum drawdown circuit breaker is active; new buys are blocked."
         if self._circuit_breaker_tripped and order.side.value == "buy":
             return False, "Daily loss circuit breaker is active; new buys are blocked."
         numeric_values = (order.quantity, order.reference_price, order.confidence, portfolio.cash, portfolio.equity)
@@ -62,6 +121,13 @@ class RiskManager:
             projected_gross = gross + notional
         if projected_gross > self.config.max_gross_exposure:
             return False, "Trade would exceed max_gross_exposure."
+        if order.side.value == "buy" and portfolio.equity > 0:
+            current_symbol_value = sum(
+                p.quantity * p.market_price for p in portfolio.positions
+                if p.asset.asset_class == order.asset.asset_class and p.asset.symbol == order.asset.symbol
+            )
+            if current_symbol_value + notional > portfolio.equity * self.config.max_position_pct:
+                return False, "Trade would exceed max_position_pct for this asset."
         if order.side.value == "buy" and notional > portfolio.cash:
             return False, "Insufficient paper cash."
         if order.side.value == "buy" and len(portfolio.positions) >= self.config.max_open_positions:
