@@ -80,6 +80,10 @@ def fetch_binance_spot_event(
             "receipt_timestamp": received_at.isoformat(),
             "bid_quantity": bid_qty,
             "ask_quantity": ask_qty,
+            # This is top-of-book size imbalance only, not full-depth order flow.
+            "orderbook_imbalance": (bid_qty - ask_qty) / (bid_qty + ask_qty)
+                if bid_qty + ask_qty > 0 else None,
+            "imbalance_source": "top_of_book_bid_ask_quantity",
             "price_semantics": "last_trade_price",
             "sequence_semantics": "local_poll_counter_not_exchange_sequence",
         },
@@ -126,10 +130,17 @@ def run_binance_spot_paper_cycles(
     if not (interval_seconds >= 0.5 and interval_seconds < 60):
         raise ValueError("interval_seconds must be between 0.5 and 60.")
     results = []
+    previous_price = None
     for sequence in range(1, count + 1):
         if sequence > 1:
             sleep(interval_seconds)
         event = fetch_binance_spot_event(symbol, sequence, http_get=http_get)
+        # A one-sample return is an observed polling-to-polling change, not a
+        # multi-minute momentum estimate. The first sample has no return yet.
+        if previous_price is not None and previous_price > 0:
+            event.quote.metadata["return_lookback"] = (event.quote.last - previous_price) / previous_price
+            event.quote.metadata["return_lookback_semantics"] = "one_poll_interval"
+        previous_price = event.quote.last
         results.append(
             coordinator.run_events(
                 f"public-binance:{symbol.upper()}:{event.event_id}", [event]
@@ -142,4 +153,11 @@ def run_binance_spot_paper_cycles(
         "monitor": monitor,
         "source": "Binance Spot public REST market-data endpoints",
         "sequence_semantics": "local polling counter; not an exchange sequence",
+        "signal_input_coverage": {
+            "top_of_book_imbalance": "available from best bid/ask quantities; not full order-book depth",
+            "return_lookback": "available after the first poll; one-interval price change only",
+            "realized_volatility": "not supplied by this adapter",
+            "large_flow_event": "not supplied by this adapter",
+            "cross_venue_depth_and_costs": "not supplied by this adapter",
+        },
     }
