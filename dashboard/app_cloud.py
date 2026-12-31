@@ -22,6 +22,15 @@ import atlas.risk_backtest as risk_backtest_module
 risk_backtest_module = importlib.reload(risk_backtest_module)
 run_risk_managed_sma_backtest = risk_backtest_module.run_risk_managed_sma_backtest
 from atlas.models import AssetClass
+from atlas.core import EngineConfig, PaperTradingEngine
+from atlas.execution import PaperExecutionCoordinator
+from atlas.engines.order_flow import OrderFlowEngine
+from atlas.engines.momentum import MomentumEngine
+from atlas.engines.volatility import VolatilityEngine
+from atlas.engines.whale import WhaleFlowEngine
+from atlas.engines.arbitrage import ArbitrageEngine
+from atlas.engines.router import SignalRouter
+from atlas.public_market import run_binance_spot_paper_cycles
 from atlas.backtest import run_sma_backtest, make_demo_prices
 import inspect
 from datetime import date, timedelta
@@ -173,7 +182,55 @@ if integrity.get("diagnostics"):
         )
 if st.button("重新执行账户完整性检查", use_container_width=True):
     st.rerun()
-st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
+st.warning("模拟交易专用。演示模块使用合成行情；公开行情验证仅读取交易所公开市场数据，不连接账户、不调用下单接口、不执行实盘交易。")
+
+st.subheader("公开行情接入验证 · PAPER ONLY")
+st.caption("通过 Binance 无需密钥的公开现货行情接口读取 BTCUSDT 最优买卖价与最新成交价；连续轮询 10 次，逐条经过行情质量门和模拟执行协调器。不会调用交易所下单接口，也不会自动成交。")
+public_symbol = st.text_input("公开现货交易对", value="BTCUSDT", key="public_market_symbol")
+if st.button("运行 10 轮公开行情验证", use_container_width=True, disabled=not integrity["passed"]):
+    try:
+        public_engine = PaperTradingEngine(
+            order_manager,
+            st.session_state.risk_manager,
+            router=SignalRouter(min_confidence=0.55, min_engines=2),
+            config=EngineConfig(default_quantity=1, auto_fill_paper_orders=False),
+        )
+        for signal_engine in (
+            OrderFlowEngine(), MomentumEngine(), VolatilityEngine(),
+            WhaleFlowEngine(), ArbitrageEngine(),
+        ):
+            public_engine.register_signal_engine(signal_engine)
+        public_coordinator = PaperExecutionCoordinator(public_engine)
+        public_result = run_binance_spot_paper_cycles(
+            public_coordinator, symbol=public_symbol, count=10, interval_seconds=1.0
+        )
+        st.session_state.public_market_result = public_result
+        st.success("公开行情已逐条送入模拟执行器。")
+    except Exception as exc:
+        st.error(f"公开行情验证失败；未执行任何交易所订单：{type(exc).__name__}: {exc}")
+public_result = st.session_state.get("public_market_result")
+if public_result:
+    monitor = public_result["monitor"]
+    quality = monitor["market_data_quality"]
+    pc1, pc2, pc3, pc4 = st.columns(4)
+    pc1.metric("完成模拟周期", str(monitor["cycles_completed"]))
+    pc2.metric("行情通过", str(quality["accepted_count"]))
+    pc3.metric("行情拒绝", str(quality["rejected_count"]))
+    pc4.metric("账本核对", "通过" if monitor["reconciliation"]["matches"] else "异常")
+    cycle_rows = [{
+        "轮次": index + 1,
+        "接收时间": result["timestamp"],
+        "行情数": result["quotes_received"],
+        "信号数": result["signals_count"],
+        "提交模拟订单": result["submitted_count"],
+        "模拟成交": result["fills_count"],
+        "状态": result["status"],
+    } for index, result in enumerate(public_result["cycles"])]
+    st.dataframe(pd.DataFrame(cycle_rows), use_container_width=True, hide_index=True)
+    st.caption(
+        f"数据源：{public_result['source']}；交易对：{public_result['symbol']}。"
+        "序号是本地轮询计数，不是交易所推送序号；REST 轮询快照不等同于 WebSocket 实时逐笔行情。"
+    )
 _persist = storage_status()
 if _persist["durable"]:
     st.success("账户存储：已检测到 Supabase 配置。")
