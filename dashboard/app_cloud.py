@@ -226,7 +226,8 @@ if st.button("运行 10 轮公开行情验证", use_container_width=True, disabl
         public_coordinator = PaperExecutionCoordinator(public_engine)
         if public_feed_mode.startswith("Coinbase"):
             public_result = run_coinbase_websocket_paper_cycles(
-                public_coordinator, symbol=public_symbol, count=10
+                public_coordinator, symbol=public_symbol, count=10,
+                sample_interval_seconds=1.0,
             )
         elif public_feed_mode.startswith("Binance WebSocket"):
             public_result = run_binance_websocket_paper_cycles(
