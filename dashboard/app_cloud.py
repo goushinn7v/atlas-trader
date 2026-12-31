@@ -231,8 +231,18 @@ if broker.fills:
     equity_frame["时间"] = pd.to_datetime(equity_frame["时间"], utc=True)
     # Keep every fill event, including fills sharing the same timestamp.
     # Dropping duplicate timestamps would hide intermediate equity changes.
-    equity_frame = equity_frame.sort_values("时间", kind="stable")
-    st.line_chart(equity_frame.set_index("时间")[["权益"]], use_container_width=True)
+    equity_frame = equity_frame.sort_values("时间", kind="stable").reset_index(drop=True)
+    # Use a monotonic event index for plotting: multiple fills can share the
+    # same timestamp, which can collapse the datetime x-axis in Streamlit.
+    equity_frame["事件序号"] = range(len(equity_frame))
+    st.line_chart(
+        equity_frame,
+        x="事件序号",
+        y="权益",
+        x_label="成交事件顺序",
+        y_label="账户权益",
+        use_container_width=True,
+    )
     daily = equity_frame.copy()
     daily["日期"] = daily["时间"].dt.strftime("%Y-%m-%d")
     daily_summary = daily.groupby("日期", as_index=False).agg(
