@@ -31,6 +31,9 @@ from atlas.engines.whale import WhaleFlowEngine
 from atlas.engines.arbitrage import ArbitrageEngine
 from atlas.engines.router import SignalRouter
 import atlas.public_market as public_market_module
+import atlas.public_websocket as public_websocket_module
+public_websocket_module = importlib.reload(public_websocket_module)
+run_binance_websocket_paper_cycles = public_websocket_module.run_binance_websocket_paper_cycles
 # Streamlit Cloud may retain an older public_market module after a deploy.
 # Reload the module before binding the function so per-engine diagnostics
 # from the deployed source are present in each public validation cycle.
@@ -190,8 +193,9 @@ if st.button("重新执行账户完整性检查", use_container_width=True):
 st.warning("模拟交易专用。演示模块使用合成行情；公开行情验证仅读取交易所公开市场数据，不连接账户、不调用下单接口、不执行实盘交易。")
 
 st.subheader("公开行情接入验证 · PAPER ONLY")
-st.caption("通过 Binance 无需密钥的公开现货行情接口读取最优买卖价与最新成交价；连续轮询 10 次，逐条经过行情质量门和独立临时模拟账本。验证不会触碰当前模拟账户，也不会调用交易所下单接口或自动成交。")
+st.caption("使用 Binance 无需密钥的公开行情，通过独立临时模拟账本验证；不会触碰当前模拟账户，也不会调用交易所下单接口或自动成交。")
 public_symbol = st.text_input("公开现货交易对", value="BTCUSDT", key="public_market_symbol")
+public_feed_mode = st.radio("行情接入方式", ["WebSocket：前五档深度 + 公开成交", "REST：最优买卖价 + 最新价格"], horizontal=False, key="public_feed_mode")
 if st.button("运行 10 轮公开行情验证", use_container_width=True, disabled=not integrity["passed"]):
     try:
         # Use a disposable in-memory paper ledger for public-feed validation.
@@ -213,9 +217,14 @@ if st.button("运行 10 轮公开行情验证", use_container_width=True, disabl
         ):
             public_engine.register_signal_engine(signal_engine)
         public_coordinator = PaperExecutionCoordinator(public_engine)
-        public_result = run_binance_spot_paper_cycles(
-            public_coordinator, symbol=public_symbol, count=10, interval_seconds=1.0
-        )
+        if public_feed_mode.startswith("WebSocket"):
+            public_result = run_binance_websocket_paper_cycles(
+                public_coordinator, symbol=public_symbol, count=10
+            )
+        else:
+            public_result = run_binance_spot_paper_cycles(
+                public_coordinator, symbol=public_symbol, count=10, interval_seconds=1.0
+            )
         st.session_state.public_market_result = public_result
         st.success("公开行情已逐条送入模拟执行器。")
     except Exception as exc:
