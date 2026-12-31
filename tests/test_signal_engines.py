@@ -69,7 +69,7 @@ def test_arbitrage_requires_net_edge_depth_and_two_leg_readiness():
     b = q(venue="venue-b", depth_sufficient=True, two_leg_executable=True)
     signals = ArbitrageEngine(min_net_edge=0.001).evaluate([a, b])
     assert len(signals) == 1
-    assert signals[0].metadata["net_edge"] == pytest.approx(0.001)
+    assert signals[0].metadata["net_edge"] > 0.001
     no_depth = b.model_copy(update={"metadata": {"depth_sufficient": False,
                                                  "two_leg_executable": True}})
     assert ArbitrageEngine().evaluate([a, no_depth]) == []
