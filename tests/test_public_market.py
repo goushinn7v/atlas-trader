@@ -39,6 +39,8 @@ def test_public_binance_event_is_timestamped_and_validated():
     assert event.quote.ask == 60001.0
     assert event.quote.last == 60000.5
     assert event.quote.timestamp.tzinfo is not None
+    assert event.quote.metadata["orderbook_imbalance"] == pytest.approx(0.2)
+    assert event.quote.metadata["imbalance_source"] == "top_of_book_bid_ask_quantity"
 
 
 def test_ten_public_snapshots_pass_quality_gate_in_sequence():
@@ -116,3 +118,7 @@ def test_ten_live_poll_events_are_forwarded_one_by_one_to_paper_coordinator():
     assert len(coordinator.events) == 10
     assert result["monitor"]["market_data_quality"]["accepted_count"] == 10
     assert result["sequence_semantics"].startswith("local polling counter")
+    assert result["signal_input_coverage"]["realized_volatility"] == "not supplied by this adapter"
+    assert result["signal_input_coverage"]["large_flow_event"] == "not supplied by this adapter"
+    assert "return_lookback" not in coordinator.events[0][1].quote.metadata
+    assert coordinator.events[1][1].quote.metadata["return_lookback"] == pytest.approx(0.0)
