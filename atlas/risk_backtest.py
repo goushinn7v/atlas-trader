@@ -70,7 +70,10 @@ def run_risk_managed_sma_backtest(
         if i >= slow_window:
             fast = sum(px[i-fast_window:i]) / fast_window
             slow = sum(px[i-slow_window:i]) / slow_window
-            long_signal = fast > slow
+            # Keep the position through an equal-SMA plateau; exit only after
+            # the fast average has actually crossed below the slow average.
+            # This avoids liquidating on the first bar of a price pullback.
+            long_signal = fast >= slow
             side = Side.BUY if long_signal and quantity <= 1e-12 else (
                 Side.SELL if not long_signal and quantity > 1e-12 else None
             )
