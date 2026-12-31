@@ -89,3 +89,19 @@ def test_module_integration_cycle_is_idempotent():
     assert len(manager.list_orders()) == 1
     assert len(broker.fills) == 1
     assert coordinator.monitor()["cycles_completed"] == 1
+
+
+
+def test_engine_rejects_crossed_quote_before_signal_or_order_processing():
+    import pytest
+
+    coordinator, manager, broker = _coordinator()
+    quotes = _quotes()
+    quotes[0].bid = 101.0
+    quotes[0].ask = 100.0
+
+    with pytest.raises(ValueError, match="Crossed market quote rejected"):
+        coordinator.run_cycle("crossed-market-must-not-trade", quotes)
+
+    assert manager.list_orders() == []
+    assert broker.fills == []
