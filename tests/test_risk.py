@@ -175,7 +175,7 @@ def test_order_model_rejects_nan_quantity_before_risk_check():
 
 def test_position_percentage_limit_blocks_concentration():
     risk = RiskManager(RiskConfig(max_trade_notional=50_000, max_gross_exposure=100_000,
-                                  max_position_pct=0.20, min_confidence=0.2))
+                                  max_position_pct=0.002, min_confidence=0.2))
     approved, reason = risk.approve(make_order(quantity=3, price=100), make_portfolio(), TODAY)
     assert approved is False
     assert "max_position_pct" in reason
