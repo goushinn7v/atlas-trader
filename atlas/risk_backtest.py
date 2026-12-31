@@ -73,8 +73,17 @@ def run_risk_managed_sma_backtest(
                 Side.SELL if not long_signal and quantity > 1e-12 else None
             )
             if side is not None:
-                notional_cap = min(config.max_trade_notional,
-                                   max(0.0, pf.equity * config.max_position_pct - quantity * mark))
+                # Position headroom constrains buys only. Sells must remain
+                # available to reduce risk even when the position is already
+                # above its configured allocation limit.
+                notional_cap = (
+                    config.max_trade_notional
+                    if side == Side.SELL
+                    else min(
+                        config.max_trade_notional,
+                        max(0.0, pf.equity * config.max_position_pct - quantity * mark),
+                    )
+                )
                 if side == Side.BUY:
                     fill_price = mark * (1 + slip)
                     budget = min(notional_cap, cash / (1 + fee_rate))
