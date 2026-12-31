@@ -220,7 +220,9 @@ if broker.fills:
         })
     equity_frame = pd.DataFrame(equity_points)
     equity_frame["时间"] = pd.to_datetime(equity_frame["时间"], utc=True)
-    equity_frame = equity_frame.drop_duplicates(subset=["时间"], keep="last").sort_values("时间")
+    # Keep every fill event, including fills sharing the same timestamp.
+    # Dropping duplicate timestamps would hide intermediate equity changes.
+    equity_frame = equity_frame.sort_values("时间", kind="stable")
     st.line_chart(equity_frame.set_index("时间")[["权益"]], use_container_width=True)
     daily = equity_frame.copy()
     daily["日期"] = daily["时间"].dt.strftime("%Y-%m-%d")
