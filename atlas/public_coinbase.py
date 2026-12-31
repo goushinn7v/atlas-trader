@@ -5,6 +5,7 @@ import json
 import math
 import re
 import statistics
+import time
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -142,14 +143,18 @@ def collect_coinbase_spot_websocket_events(
     count: int = 10,
     *,
     websocket_factory: Callable = websocket.create_connection,
+    min_sample_interval_seconds: float = 0.0,
 ) -> list[MarketEvent]:
     product_id = normalize_product_id(symbol)
     if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 20:
         raise ValueError("count must be an integer between 1 and 20.")
+    if not math.isfinite(float(min_sample_interval_seconds)) or min_sample_interval_seconds < 0:
+        raise ValueError("min_sample_interval_seconds must be finite and non-negative.")
     connection = websocket_factory(WS_URL, timeout=TIMEOUT_SECONDS, enable_multithread=False)
     book = {"bids": {}, "asks": {}}
     latest_trade = None
     events = []
+    last_sample_monotonic = None
     subscribed = False
     try:
         for channel in ("level2", "market_trades", "heartbeats"):
@@ -174,9 +179,16 @@ def collect_coinbase_spot_websocket_events(
             if trades:
                 latest_trade = trades[-1]
             if latest_trade and book["bids"] and book["asks"]:
+                now_monotonic = time.monotonic()
+                if (
+                    last_sample_monotonic is not None
+                    and now_monotonic - last_sample_monotonic < min_sample_interval_seconds
+                ):
+                    continue
                 event = build_coinbase_event(product_id, len(events) + 1, book, latest_trade)
                 if not events or event.quote.timestamp > events[-1].quote.timestamp:
                     events.append(event)
+                    last_sample_monotonic = now_monotonic
                     latest_trade = None
     finally:
         connection.close()
@@ -261,9 +273,11 @@ def run_coinbase_websocket_paper_cycles(
     count: int = 10,
     *,
     websocket_factory: Callable = websocket.create_connection,
+    sample_interval_seconds: float = 0.0,
 ) -> dict:
     events = collect_coinbase_spot_websocket_events(
-        symbol, count=count, websocket_factory=websocket_factory
+        symbol, count=count, websocket_factory=websocket_factory,
+        min_sample_interval_seconds=sample_interval_seconds,
     )
     results = []
     # Build strategy inputs only from observed Coinbase snapshots in this run.
@@ -334,6 +348,10 @@ def run_coinbase_websocket_paper_cycles(
         "monitor": coordinator.monitor(),
         "source": "Coinbase Advanced Trade public WebSocket level2 + market_trades",
         "sequence_semantics": "Coinbase channel sequence_num is exchange feed sequence; event counter identifies paired samples",
+        "sampling": {
+            "minimum_interval_seconds": sample_interval_seconds,
+            "semantics": "minimum local spacing between emitted observed trade/book samples; not a fixed-time candle",
+        },
         "signal_input_coverage": {
             "order_book": "maintained Coinbase level2 order book; top five levels summarized",
             "trade": "public market_trades channel",
