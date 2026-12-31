@@ -1,0 +1,77 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from atlas.market_replay import MarketDataQualityGate
+from atlas.public_market import collect_binance_spot_events, fetch_binance_spot_event
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+def _fake_get(url, params, headers, timeout):
+    symbol = params["symbol"]
+    if url.endswith("/bookTicker"):
+        return FakeResponse({
+            "symbol": symbol, "bidPrice": "60000.0", "bidQty": "1.2",
+            "askPrice": "60001.0", "askQty": "0.8",
+        })
+    return FakeResponse({"symbol": symbol, "price": "60000.5"})
+
+
+def test_public_binance_event_is_timestamped_and_validated():
+    event = fetch_binance_spot_event("btcusdt", 1, http_get=_fake_get)
+
+    assert event.sequence == 1
+    assert event.quote.asset.symbol == "BTCUSDT"
+    assert event.quote.asset.venue == "binance-spot"
+    assert event.quote.source == "binance_spot_public_rest"
+    assert event.quote.is_live is True
+    assert event.quote.bid == 60000.0
+    assert event.quote.ask == 60001.0
+    assert event.quote.last == 60000.5
+    assert event.quote.timestamp.tzinfo is not None
+
+
+def test_ten_public_snapshots_pass_quality_gate_in_sequence():
+    events = collect_binance_spot_events(
+        "BTCUSDT", count=10, interval_seconds=0.5,
+        http_get=_fake_get, sleep=lambda _seconds: None,
+    )
+    gate = MarketDataQualityGate()
+    for event in events:
+        accepted, reason = gate.accept(event, now=datetime.now(timezone.utc))
+        assert accepted, reason
+
+    snapshot = gate.snapshot()
+    assert snapshot["accepted_count"] == 10
+    assert snapshot["rejected_count"] == 0
+    assert snapshot["last_sequence"] == 10
+    assert snapshot["healthy"] is True
+
+
+def test_public_quote_rejects_crossed_book():
+    def crossed_get(url, params, headers, timeout):
+        if url.endswith("/bookTicker"):
+            return FakeResponse({
+                "symbol": "BTCUSDT", "bidPrice": "60002",
+                "bidQty": "1", "askPrice": "60001", "askQty": "1",
+            })
+        return FakeResponse({"symbol": "BTCUSDT", "price": "60001.5"})
+
+    with pytest.raises(ValueError, match="crossed"):
+        fetch_binance_spot_event("BTCUSDT", 1, http_get=crossed_get)
+
+
+@pytest.mark.parametrize("symbol", ["", "../BTCUSDT", "BTC-USDT"])
+def test_public_quote_rejects_invalid_symbol(symbol):
+    with pytest.raises(ValueError, match="symbol"):
+        fetch_binance_spot_event(symbol, 1, http_get=_fake_get)
