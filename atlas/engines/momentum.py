@@ -25,7 +25,17 @@ class MomentumEngine(SignalEngine):
     def evaluate(self, quotes: list[Quote]) -> list[Signal]:
         out = []
         for q in quotes:
+            # Prefer the longest available observed polling horizon; retain
+            # compatibility with adapters that only provide the legacy field.
+            lookbacks = q.metadata.get("return_lookbacks")
+            selected_horizon = "legacy_return_lookback"
             raw = q.metadata.get("return_lookback")
+            if isinstance(lookbacks, dict):
+                for horizon in ("poll_10", "poll_5", "poll_1"):
+                    if horizon in lookbacks:
+                        raw = lookbacks[horizon]
+                        selected_horizon = horizon
+                        break
             if raw is None:
                 continue
             try:
@@ -42,7 +52,7 @@ class MomentumEngine(SignalEngine):
                 side=Side.BUY if change > 0 else Side.SELL,
                 confidence=confidence, strength=strength,
                 rationale=f"Lookback return momentum: {change:.4%}.",
-                metadata={"return_lookback": change, "data_source": q.source,
-                          "is_live": q.is_live},
+                metadata={"return_lookback": change, "return_horizon": selected_horizon,
+                          "data_source": q.source, "is_live": q.is_live},
             ))
         return out

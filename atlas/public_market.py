@@ -130,17 +130,24 @@ def run_binance_spot_paper_cycles(
     if not (interval_seconds >= 0.5 and interval_seconds < 60):
         raise ValueError("interval_seconds must be between 0.5 and 60.")
     results = []
-    previous_price = None
+    price_history = []
     for sequence in range(1, count + 1):
         if sequence > 1:
             sleep(interval_seconds)
         event = fetch_binance_spot_event(symbol, sequence, http_get=http_get)
-        # A one-sample return is an observed polling-to-polling change, not a
-        # multi-minute momentum estimate. The first sample has no return yet.
-        if previous_price is not None and previous_price > 0:
-            event.quote.metadata["return_lookback"] = (event.quote.last - previous_price) / previous_price
+        # Expose observed multi-poll returns with explicit polling semantics.
+        price_history.append(event.quote.last)
+        event.quote.metadata["return_lookbacks"] = {}
+        for horizon in (1, 5, 10):
+            if len(price_history) > horizon:
+                base_price = price_history[-horizon - 1]
+                if base_price > 0:
+                    event.quote.metadata["return_lookbacks"][f"poll_{horizon}"] = (
+                        event.quote.last - base_price
+                    ) / base_price
+        if "poll_1" in event.quote.metadata["return_lookbacks"]:
+            event.quote.metadata["return_lookback"] = event.quote.metadata["return_lookbacks"]["poll_1"]
             event.quote.metadata["return_lookback_semantics"] = "one_poll_interval"
-        previous_price = event.quote.last
         # Run a read-only per-engine diagnostic alongside the paper cycle so
         # missing inputs and consensus failures are visible instead of inferred
         # from a zero-order result. Signal engines are evaluated without routing
