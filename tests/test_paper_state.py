@@ -218,3 +218,31 @@ def test_unknown_paper_state_versions_do_not_match():
     from atlas.paper_state import _states_match_ignoring_compatible_version
 
     assert _states_match_ignoring_compatible_version({"version": 4}, {"version": 3}) is False
+
+
+def test_legacy_v2_snapshot_missing_v3_default_fields_matches_current_v3():
+    from atlas.paper_state import _states_match_ignoring_compatible_version
+
+    remote_v2 = {
+        "version": 2, "cash": 9500.0, "slippage_bps": 0.0, "fee_rate": 0.0,
+        "realized_pnl": 0.0, "positions": {}, "fills": [],
+    }
+    current_v3 = {
+        **remote_v2, "version": 3, "idempotency_keys": {},
+        "orders": [], "demo_run_completed": False,
+    }
+    assert _states_match_ignoring_compatible_version(remote_v2, current_v3) is True
+
+
+def test_legacy_v2_snapshot_still_detects_real_cash_difference():
+    from atlas.paper_state import _states_match_ignoring_compatible_version
+
+    remote_v2 = {
+        "version": 2, "cash": 9500.0, "slippage_bps": 0.0, "fee_rate": 0.0,
+        "realized_pnl": 0.0, "positions": {}, "fills": [],
+    }
+    current_v3 = {
+        **remote_v2, "version": 3, "cash": 9400.0,
+        "idempotency_keys": {}, "orders": [], "demo_run_completed": False,
+    }
+    assert _states_match_ignoring_compatible_version(remote_v2, current_v3) is False
