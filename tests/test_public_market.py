@@ -427,3 +427,21 @@ def test_coinbase_websocket_subscribes_public_channels_and_forwards_paper_events
     assert {m["channel"] for m in connection.sent} == {"level2", "market_trades", "heartbeats"}
     assert all("jwt" not in m for m in connection.sent)
     assert connection.closed
+
+
+def test_coinbase_quote_freshness_uses_receipt_time_not_delayed_exchange_trade_time():
+    from datetime import timedelta
+    from atlas.public_coinbase import build_coinbase_event
+
+    delayed_trade_time = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    event = build_coinbase_event(
+        "BTC-USD", 1,
+        {"bids": {60000.0: 3.0}, "asks": {60001.0: 1.0}},
+        {"price": "60000.5", "trade_id": "delayed", "time": delayed_trade_time},
+    )
+    gate = MarketDataQualityGate(max_age_seconds=10)
+    accepted, reason = gate.accept(event, now=datetime.now(timezone.utc))
+
+    assert accepted, reason
+    assert event.quote.metadata["exchange_trade_timestamp"] == delayed_trade_time
+    assert event.quote.metadata["freshness_timestamp_semantics"] == "local_receipt_time_for_quality_gate"
