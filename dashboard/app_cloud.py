@@ -88,6 +88,41 @@ if "reset_requested" not in st.session_state:
     st.session_state.reset_requested = False
 if "risk_manager" not in st.session_state:
     st.session_state.risk_manager = build_risk_manager()
+
+# Streamlit retains session_state objects across deployments. Migrate a manager
+# created by pre-PR-38 code to the current classes without touching paper data.
+_existing_manager = st.session_state.risk_manager
+_existing_config = getattr(_existing_manager, "config", None)
+_risk_defaults = {
+    "max_trade_notional": 500.0,
+    "max_gross_exposure": 5000.0,
+    "max_open_positions": 5,
+    "min_confidence": 0.20,
+    "max_daily_loss_pct": 0.02,
+    "max_position_pct": 0.25,
+    "stop_loss_pct": 0.05,
+    "max_drawdown_pct": 0.10,
+}
+_risk_values = {name: getattr(_existing_config, name, default) for name, default in _risk_defaults.items()}
+if (
+    not isinstance(_existing_manager, RiskManager)
+    or _existing_config is None
+    or any(not hasattr(_existing_config, name) for name in _risk_defaults)
+):
+    _current_config = RiskConfig(**{
+        name: value
+        for name, value in _risk_values.items()
+        if name in inspect.signature(RiskConfig).parameters
+    })
+    _migrated_manager = RiskManager(_current_config)
+    for _state_name in (
+        "_session_day", "_session_start_equity", "_circuit_breaker_tripped",
+        "_peak_equity", "_max_drawdown_tripped",
+    ):
+        if hasattr(_existing_manager, _state_name):
+            setattr(_migrated_manager, _state_name, getattr(_existing_manager, _state_name))
+    st.session_state.risk_manager = _migrated_manager
+
 if "backtest_result" not in st.session_state:
     st.session_state.backtest_result = None
 
