@@ -445,3 +445,38 @@ def test_coinbase_quote_freshness_uses_receipt_time_not_delayed_exchange_trade_t
     assert accepted, reason
     assert event.quote.metadata["exchange_trade_timestamp"] == delayed_trade_time
     assert event.quote.metadata["freshness_timestamp_semantics"] == "local_receipt_time_for_quality_gate"
+
+
+def test_signal_router_diagnoses_independent_engine_and_score_rejections():
+    from types import SimpleNamespace
+    from atlas.engines.router import SignalRouter
+
+    def signal(engine, confidence, strength, side="buy"):
+        return SimpleNamespace(
+            engine=engine,
+            asset=SimpleNamespace(
+                asset_class=SimpleNamespace(value="crypto"),
+                symbol="BTC-USD",
+            ),
+            side=SimpleNamespace(value=side),
+            confidence=confidence,
+            strength=strength,
+            metadata={},
+        )
+
+    router = SignalRouter(min_confidence=0.55, min_engines=2)
+    one_engine = router.diagnose([signal("order_flow", 0.433, 0.165)])
+    assert one_engine[0]["reason"] == "insufficient_independent_engines"
+    assert one_engine[0]["score"] == pytest.approx(0.071445)
+
+    two_weak = router.diagnose([
+        signal("order_flow", 0.433, 0.165),
+        signal("momentum", 0.5, 0.2),
+    ])
+    assert two_weak[0]["reason"] == "consensus_score_below_threshold"
+
+    approved = router.diagnose([
+        signal("order_flow", 0.9, 0.9),
+        signal("momentum", 0.9, 0.9),
+    ])
+    assert approved[0]["reason"] == "approved"
