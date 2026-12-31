@@ -36,6 +36,8 @@ class PaperExecutionCoordinator:
 
     def run_events(self, cycle_id: str, events: list[MarketEvent], now: datetime | None = None) -> dict:
         """Validate provider events before passing their quotes to the paper engine."""
+        if not isinstance(cycle_id, str) or not cycle_id.strip():
+            raise ValueError("cycle_id is required.")
         if not events:
             raise ValueError("At least one market event is required.")
         with self._lock:
