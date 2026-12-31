@@ -170,6 +170,28 @@ c1.metric("账户权益", f"{broker.portfolio().equity:,.2f}")
 c2.metric("可用现金", f"{broker.portfolio().cash:,.2f}")
 c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 
+st.subheader("模拟账户历史权益")
+st.caption("仅记录保存时真实计算的模拟账户权益；不回填或伪造历史数据。历史曲线从启用记录功能后逐步积累。")
+equity_history = list(getattr(broker, "_equity_history", []))
+if equity_history:
+    equity_frame = pd.DataFrame(equity_history)
+    equity_frame["timestamp"] = pd.to_datetime(equity_frame["timestamp"], utc=True, errors="coerce")
+    equity_frame = equity_frame.dropna(subset=["timestamp"]).sort_values("timestamp")
+    if not equity_frame.empty:
+        st.line_chart(equity_frame.set_index("timestamp")[["equity"]], y_label="模拟账户权益")
+        daily = (
+            equity_frame.assign(day=equity_frame["timestamp"].dt.strftime("%Y-%m-%d"))
+            .groupby("day", as_index=False)
+            .agg(收盘权益=("equity", "last"), 现金=("cash", "last"),
+                 已实现盈亏=("realized_pnl", "last"), 未实现盈亏=("unrealized_pnl", "last"))
+        )
+        daily["每日权益变化"] = daily["收盘权益"].diff()
+        st.subheader("每日模拟盈亏（按日末快照变化）")
+        st.dataframe(daily.sort_values("day", ascending=False), use_container_width=True, hide_index=True)
+        st.caption(f"已保存权益快照：{len(equity_frame)} 条；覆盖日期：{daily['day'].nunique()} 天。")
+else:
+    st.info("尚无历史权益快照。账户发生下一次已保存变化时，将自动建立基线；不会伪造过去的权益曲线。")
+
 st.subheader("账户备份")
 st.caption("导出当前模拟账户完整 JSON 快照，包含现金、持仓、成交记录和演示运行锁；不会包含 Supabase 密钥。")
 st.download_button(
