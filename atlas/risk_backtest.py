@@ -5,7 +5,7 @@ semantics; they do not silently liquidate positions.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Iterable
 
 from atlas.models import Asset, AssetClass, OrderRequest, Portfolio, Position, Side
@@ -39,7 +39,7 @@ def run_risk_managed_sma_backtest(
     peak = initial_cash
     curve, trades, stop_alerts, rejected = [], [], [], []
     slip = slippage_bps / 10_000
-    session_day = date.today()
+    fallback_day = date.today()
 
     def portfolio(mark: float) -> Portfolio:
         pos = []
@@ -54,6 +54,11 @@ def run_risk_managed_sma_backtest(
 
     for i, mark in enumerate(px):
         pf = portfolio(mark)
+        try:
+            session_day = date.fromisoformat(str(labels[i])[:10])
+        except (TypeError, ValueError):
+            session_day = fallback_day
+        manager.update_portfolio_state(pf, session_day)
         snapshot = manager.risk_snapshot(pf)
         peak = max(peak, pf.equity)
         alert_rows = snapshot["stop_loss_breaches"]
