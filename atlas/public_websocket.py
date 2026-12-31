@@ -141,3 +141,65 @@ def collect_binance_spot_websocket_events(
     finally:
         connection.close()
     return results
+
+def run_binance_websocket_paper_cycles(
+    coordinator,
+    symbol: str = "BTCUSDT",
+    count: int = 10,
+    *,
+    websocket_factory: Callable = websocket.create_connection,
+) -> dict:
+    """Collect public WebSocket snapshots and pass each through PAPER coordinator."""
+    events = collect_binance_spot_websocket_events(
+        symbol, count=count, websocket_factory=websocket_factory
+    )
+    results = []
+    engine_map = getattr(getattr(coordinator, "engine", None), "signal_engines", {})
+    router = getattr(getattr(coordinator, "engine", None), "router", None)
+    for event in events:
+        diagnostics = []
+        raw_signals = []
+        for engine_name, signal_engine in sorted(engine_map.items()):
+            signals = signal_engine.evaluate([event.quote])
+            raw_signals.extend(signals)
+            diagnostics.append({
+                "engine": engine_name,
+                "signals": [{
+                    "side": signal.side.value,
+                    "confidence": signal.confidence,
+                    "strength": signal.strength,
+                    "rationale": signal.rationale,
+                } for signal in signals],
+                "status": "signal" if signals else "no_signal",
+                "no_signal_reason": (
+                    None if signals else
+                    "no_signal: WebSocket snapshot did not satisfy this engine's current input and threshold requirements"
+                ),
+            })
+        consensus = router.route(raw_signals) if router is not None else []
+        cycle = coordinator.run_events(
+            f"public-binance-websocket:{symbol.upper()}:{event.event_id}", [event]
+        )
+        cycle["signal_diagnostics"] = {
+            "engines": diagnostics,
+            "raw_signal_count": len(raw_signals),
+            "consensus_signal_count": len(consensus),
+            "consensus_engines": sorted({signal.engine for signal in consensus}),
+        }
+        results.append(cycle)
+    monitor = coordinator.monitor()
+    return {
+        "symbol": symbol.upper(),
+        "cycles": results,
+        "monitor": monitor,
+        "source": "Binance Spot public WebSocket depth5 + trade streams",
+        "sequence_semantics": "local WebSocket receive counter; not an exchange sequence",
+        "signal_input_coverage": {
+            "order_book": "aggregated top-five partial-depth snapshots; not full depth-diff book",
+            "trade": "public individual trade price and trade ID",
+            "large_flow_event": "not classified or verified by this adapter",
+            "cross_venue_depth_and_costs": "not supplied by this adapter",
+            "volatility_direction": "not inferred; no directional breakout is fabricated",
+        },
+    }
+
