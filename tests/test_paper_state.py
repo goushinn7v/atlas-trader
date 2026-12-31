@@ -190,3 +190,31 @@ def test_account_integrity_report_supports_stale_manager_without_reconcile():
     report = account_integrity_report(broker)
     assert report["passed"] is True
     assert report["checks"][1]["passed"] is True
+
+
+def test_compatible_paper_state_versions_match_when_content_is_identical():
+    from atlas.paper_state import _states_match_ignoring_compatible_version
+
+    remote = {
+        "version": 2, "cash": 9500.0, "realized_pnl": 0.0,
+        "positions": {"stock:ABC": {"quantity": 5}},
+        "fills": [{"order_id": "fill-1", "quantity": 5}],
+        "idempotency_keys": {}, "demo_run_completed": True, "orders": [],
+        "slippage_bps": 0.0, "fee_rate": 0.0,
+    }
+    current = {**remote, "version": 3}
+    assert _states_match_ignoring_compatible_version(remote, current) is True
+
+
+def test_compatible_paper_state_versions_do_not_hide_account_content_changes():
+    from atlas.paper_state import _states_match_ignoring_compatible_version
+
+    remote = {"version": 2, "cash": 9500.0, "positions": {}, "fills": []}
+    current = {**remote, "version": 3, "cash": 9400.0}
+    assert _states_match_ignoring_compatible_version(remote, current) is False
+
+
+def test_unknown_paper_state_versions_do_not_match():
+    from atlas.paper_state import _states_match_ignoring_compatible_version
+
+    assert _states_match_ignoring_compatible_version({"version": 4}, {"version": 3}) is False
