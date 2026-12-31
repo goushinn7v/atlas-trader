@@ -110,6 +110,9 @@ if (
     not isinstance(_existing_manager, RiskManager)
     or _existing_config is None
     or any(not hasattr(_existing_config, name) for name in _risk_defaults)
+    # Streamlit sessions can retain a RiskManager instance from an older
+    # deployed module version. Migrate it if the backtest API is missing.
+    or not callable(getattr(_existing_manager, "update_portfolio_state", None))
 ):
     _current_config = RiskConfig(**{
         name: value
