@@ -48,6 +48,7 @@ def fixed_parameter_cost_sensitivity(
             fast_window=fast_window, slow_window=slow_window,
             fee_rate=fee, slippage_bps=slip_bps,
             periods_per_year=periods_per_year, force_close_at_end=True,
+            cash_annual_yield_pct=cash_annual_yield_pct,
         )
         slip = slip_bps / 10000.0
         buy_price = hold_px[0] * (1 + slip)

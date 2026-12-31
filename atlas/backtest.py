@@ -36,7 +36,8 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                      slow_window: int = 20, fee_rate: float = 0.001,
                      slippage_bps: float = 5.0,
                      periods_per_year: int = 252,
-                     force_close_at_end: bool = False) -> BacktestResult:
+                     force_close_at_end: bool = False,
+                     cash_annual_yield_pct: float = 0.0) -> BacktestResult:
     px = [float(x) for x in prices]
     if fast_window < 2 or slow_window <= fast_window:
         raise ValueError("Require 2 <= fast_window < slow_window.")
@@ -48,10 +49,11 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         "initial_cash": initial_cash,
         "fee_rate": fee_rate,
         "slippage_bps": slippage_bps,
+        "cash_annual_yield_pct": cash_annual_yield_pct,
     }
     if any(not math.isfinite(float(value)) for value in numeric_inputs.values()):
         raise ValueError("Initial cash, fee rate, and slippage must be finite numbers.")
-    if initial_cash <= 0 or fee_rate < 0 or slippage_bps < 0:
+    if initial_cash <= 0 or fee_rate < 0 or slippage_bps < 0 or cash_annual_yield_pct < 0:
         raise ValueError("Cash must be positive; fee and slippage cannot be negative.")
     if fee_rate >= 1:
         raise ValueError("Fee rate must be below 1 (100%).")
@@ -74,6 +76,9 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
     log, curve = [], []
     slip = slippage_bps / 10000.0
     for i, price in enumerate(px):
+        # Accrue interest only on uninvested cash over each completed bar interval.
+        if i > 0 and cash > 0 and cash_annual_yield_pct > 0:
+            cash *= (1 + cash_annual_yield_pct / 100) ** (1 / periods_per_year)
         action = None
         if i >= slow_window:
             # Signals use bars strictly before the current bar; fill occurs at current close.
