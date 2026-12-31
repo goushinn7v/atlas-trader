@@ -185,6 +185,7 @@ def run_binance_websocket_paper_cycles(
             "raw_signal_count": len(raw_signals),
             "consensus_signal_count": len(consensus),
             "consensus_engines": sorted({signal.engine for signal in consensus}),
+            "router_diagnostics": router.diagnose(raw_signals) if router is not None else [],
         }
         results.append(cycle)
     monitor = coordinator.monitor()

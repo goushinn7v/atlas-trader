@@ -303,6 +303,25 @@ if public_result:
             st.write(
                 f"路由共识引擎：{', '.join(diagnostic.get('consensus_engines', [])) or '无'}"
             )
+            router_rows = diagnostic.get("router_diagnostics", [])
+            if router_rows:
+                reason_labels = {
+                    "approved": "通过共识",
+                    "insufficient_independent_engines": "独立引擎数量不足",
+                    "consensus_score_below_threshold": "共识评分低于门槛",
+                    "direction_conflict": "买卖方向冲突",
+                    "ignored_non_actionable_or_non_finite_signals": "信号不可执行或数值无效",
+                }
+                st.dataframe(pd.DataFrame([{
+                    "资产": f"{item.get('asset_class') or '—'}:{item.get('symbol') or '—'}",
+                    "方向": item.get("side") or "—",
+                    "参与引擎": ", ".join(item.get("engines", [])) or "—",
+                    "引擎数": item.get("engine_count", 0),
+                    "实际评分": "—" if item.get("score") is None else f"{item['score']:.3f}",
+                    "要求引擎数": item.get("required_engines", "—"),
+                    "要求评分": item.get("required_score", "—"),
+                    "路由结果": reason_labels.get(item.get("reason"), item.get("reason", "未知")),
+                } for item in router_rows]), use_container_width=True, hide_index=True)
             diagnostic_rows.append({
                 "轮次": cycle_index,
                 "原始信号": raw_count,

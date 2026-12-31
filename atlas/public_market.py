@@ -246,6 +246,11 @@ def run_binance_spot_paper_cycles(
             "raw_signal_count": len(diagnostic_signals),
             "consensus_signal_count": len(routed_diagnostics),
             "consensus_engines": sorted({signal.engine for signal in routed_diagnostics}),
+            "router_diagnostics": (
+                coordinator.engine.router.diagnose(diagnostic_signals)
+                if getattr(getattr(coordinator, "engine", None), "router", None) is not None
+                else []
+            ),
         }
         results.append(cycle_result)
     monitor = coordinator.monitor()
