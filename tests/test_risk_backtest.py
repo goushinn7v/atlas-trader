@@ -79,3 +79,21 @@ def test_risk_backtest_sell_sizing_respects_reference_price_notional_cap():
         item["reason"] == "Trade exceeds max_trade_notional."
         for item in result["rejected_orders"]
     )
+
+
+def test_risk_backtest_closes_full_position_without_dust_trades():
+    prices = [100.0] * 25 + [120.0] * 20 + [100.0] * 25
+    labels = [f"2024-02-{(i % 28) + 1:02d}" for i in range(len(prices))]
+    result = run_risk_managed_sma_backtest(
+        prices, dates=labels, fast_window=3, slow_window=10, fee_rate=0,
+        slippage_bps=50,
+        risk_config=RiskConfig(max_trade_notional=500,
+                               max_gross_exposure=10_000,
+                               max_position_pct=0.50,
+                               max_open_positions=5,
+                               min_confidence=0.1),
+    )
+    sells = [trade for trade in result["trades"] if trade["side"] == "sell"]
+    assert sells
+    assert all(trade["quantity"] >= 1e-6 for trade in result["trades"])
+    assert all(trade["quantity"] * trade["price"] <= 500 + 1e-6 for trade in sells)
