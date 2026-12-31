@@ -109,3 +109,37 @@ def collect_binance_spot_events(
             fetch_binance_spot_event(symbol, sequence, http_get=http_get)
         )
     return events
+
+
+def run_binance_spot_paper_cycles(
+    coordinator,
+    symbol: str = "BTCUSDT",
+    count: int = 10,
+    interval_seconds: float = 1.0,
+    *,
+    http_get: Callable = requests.get,
+    sleep: Callable = time.sleep,
+) -> dict:
+    """Poll and immediately route each public quote through the paper quality gate."""
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 20:
+        raise ValueError("count must be an integer between 1 and 20.")
+    if not (interval_seconds >= 0.5 and interval_seconds < 60):
+        raise ValueError("interval_seconds must be between 0.5 and 60.")
+    results = []
+    for sequence in range(1, count + 1):
+        if sequence > 1:
+            sleep(interval_seconds)
+        event = fetch_binance_spot_event(symbol, sequence, http_get=http_get)
+        results.append(
+            coordinator.run_events(
+                f"public-binance:{symbol.upper()}:{event.event_id}", [event]
+            )
+        )
+    monitor = coordinator.monitor()
+    return {
+        "symbol": symbol.upper(),
+        "cycles": results,
+        "monitor": monitor,
+        "source": "Binance Spot public REST market-data endpoints",
+        "sequence_semantics": "local polling counter; not an exchange sequence",
+    }
