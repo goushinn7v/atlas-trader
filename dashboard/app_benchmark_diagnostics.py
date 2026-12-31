@@ -20,8 +20,8 @@ from atlas.robust_research import robust_sma_holdout
 from atlas.cost_sensitivity import fixed_parameter_cost_sensitivity
 from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
 from atlas import trade_audit as trade_audit_module
-from atlas.trend_filter_research import trend_filter_holdout
-from atlas.backtest import run_sma_backtest
+from atlas import trend_filter_research as trend_filter_module
+from atlas import backtest as backtest_module
 
 
 def runtime_build_info():
@@ -126,7 +126,11 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     slippage_bps=float(slippage),
                     periods_per_year=252, cash_annual_yield_pct=float(cash_yield),
                 )
-                trend_filter = trend_filter_holdout(
+                # Streamlit may retain imported module objects across reruns.
+                # Reload the dependency first, then the module that imports it.
+                backtest_module = importlib.reload(backtest_module)
+                trend_filter_module = importlib.reload(trend_filter_module)
+                trend_filter = trend_filter_module.trend_filter_holdout(
                     prices, dates,
                     fast_window=robust["selected"]["fast_window"],
                     slow_window=robust["selected"]["slow_window"],
