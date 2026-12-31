@@ -1,4 +1,4 @@
-"""Paper-only execution coordinator with idempotent cycles and health snapshots.
+"""Paper-only execution coordinator with idempotent cycles and market-data gating.
 
 This layer schedules explicit cycles supplied by the caller; it does not create
 background jobs, connect to brokers, or submit live orders.
@@ -10,17 +10,47 @@ from datetime import datetime, timezone
 from threading import RLock
 
 from atlas.core import PaperTradingEngine
+from atlas.market_replay import MarketDataQualityGate, MarketEvent
 
 
 class PaperExecutionCoordinator:
     """Coordinate deterministic paper cycles and expose read-only monitoring."""
 
-    def __init__(self, engine: PaperTradingEngine) -> None:
+    def __init__(self, engine: PaperTradingEngine, quality_gate: MarketDataQualityGate | None = None) -> None:
         self.engine = engine
+        self.quality_gate = quality_gate or MarketDataQualityGate()
         self._lock = RLock()
         self._cycles: dict[str, dict] = {}
         self._events: list[dict] = []
         self._last_cycle_at: str | None = None
+
+    def mark_feed_disconnected(self) -> None:
+        """Stop event-driven paper processing until a trusted snapshot is applied."""
+        with self._lock:
+            self.quality_gate.mark_disconnected()
+
+    def mark_feed_reconnected(self, snapshot_sequence: int) -> None:
+        """Resume event-driven processing from the provider's trusted snapshot."""
+        with self._lock:
+            self.quality_gate.mark_reconnected(snapshot_sequence)
+
+    def run_events(self, cycle_id: str, events: list[MarketEvent], now: datetime | None = None) -> dict:
+        """Validate provider events before passing their quotes to the paper engine."""
+        if not events:
+            raise ValueError("At least one market event is required.")
+        with self._lock:
+            if cycle_id in self._cycles:
+                return deepcopy(self._cycles[cycle_id])
+            accepted_quotes = []
+            for event in events:
+                accepted, reason = self.quality_gate.accept(event, now=now)
+                if not accepted:
+                    raise ValueError(f"Market data quality gate rejected event: {reason}")
+                accepted_quotes.append(event.quote)
+            result = self.run_cycle(cycle_id, accepted_quotes)
+            result["market_data_quality"] = self.quality_gate.snapshot()
+            self._cycles[cycle_id] = deepcopy(result)
+            return deepcopy(result)
 
     def run_cycle(self, cycle_id: str, quotes: list) -> dict:
         """Run one paper cycle; repeated IDs return the original result."""
@@ -75,6 +105,7 @@ class PaperExecutionCoordinator:
                 "last_cycle_at": self._last_cycle_at,
                 "orders_total": len(self.engine.order_manager.list_orders()),
                 "fills_total": len(self.engine.order_manager.broker.fills),
+                "market_data_quality": self.quality_gate.snapshot(),
                 "portfolio": portfolio,
                 "reconciliation": reconciliation,
                 "events": deepcopy(self._events),
