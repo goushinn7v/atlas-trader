@@ -182,6 +182,78 @@ def collect_coinbase_spot_websocket_events(
     return events
 
 
+def _coinbase_no_signal_reason(engine_name: str, signal_engine, quote: Quote) -> str:
+    """Return a factual, engine-specific explanation using only observed inputs."""
+    metadata = quote.metadata
+    if engine_name == "momentum":
+        lookbacks = metadata.get("return_lookbacks")
+        raw = metadata.get("return_lookback")
+        if isinstance(lookbacks, dict):
+            for horizon in ("poll_10", "poll_5", "poll_1"):
+                if horizon in lookbacks:
+                    raw = lookbacks[horizon]
+                    break
+        if raw is None:
+            return "missing_input: Coinbase adapter supplies no observed polling return history"
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return "invalid_input: polling return is not numeric"
+        if not math.isfinite(value):
+            return "invalid_input: polling return is not finite"
+        threshold = signal_engine.config.min_abs_return
+        if abs(value) < threshold:
+            return f"below_threshold: absolute polling return {abs(value):.6%} is below {threshold:.6%}"
+        return "no_signal: return passed the basic threshold but engine produced no directional signal"
+    if engine_name == "volatility":
+        raw = metadata.get("realized_volatility")
+        if raw is None:
+            return "missing_input: Coinbase adapter does not supply rolling realized volatility"
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return "invalid_input: realized volatility is not numeric"
+        if not math.isfinite(value):
+            return "invalid_input: realized volatility is not finite"
+        threshold = signal_engine.config.elevated_threshold
+        if value < threshold:
+            return f"below_threshold: realized volatility {value:.6%} is below {threshold:.6%}"
+        direction = metadata.get("volatility_breakout_direction")
+        if signal_engine.config.directional_breakout_required and direction not in {"buy", "sell"}:
+            return "missing_direction: elevated volatility has no explicit adapter-supplied breakout direction"
+        return "no_signal: volatility conditions did not produce a directional signal"
+    if engine_name == "whale_flow":
+        event = metadata.get("large_flow_event")
+        if not isinstance(event, dict):
+            return "missing_input: Coinbase adapter does not classify or verify large-flow events"
+        if event.get("verified") is not True:
+            return "unverified_input: large-flow event is not marked verified"
+        if event.get("direction") not in {"buy", "sell"}:
+            return "invalid_input: large-flow event has no valid buy/sell direction"
+        if not event.get("source") or not event.get("event_id"):
+            return "incomplete_input: large-flow event lacks source or event_id"
+        return "no_signal: verified large-flow event did not pass engine validation"
+    if engine_name == "arbitrage":
+        return "missing_input: Coinbase adapter provides one venue only; cross-venue prices, costs, depth and two-leg readiness are unavailable"
+    if engine_name == "order_flow":
+        imbalance = metadata.get("orderbook_imbalance")
+        if imbalance is None:
+            return "missing_input: order-book imbalance is unavailable"
+        try:
+            value = float(imbalance)
+        except (TypeError, ValueError):
+            return "invalid_input: order-book imbalance is not numeric"
+        if not math.isfinite(value) or not -1 <= value <= 1:
+            return "invalid_input: order-book imbalance is outside [-1, 1]"
+        if abs(value) < signal_engine.config.min_imbalance:
+            return f"below_threshold: absolute order-book imbalance {abs(value):.6f} is below {signal_engine.config.min_imbalance:.6f}"
+        spread = (quote.ask - quote.bid) / quote.last
+        if spread > signal_engine.config.max_spread_pct:
+            return f"quality_gate: spread {spread:.6%} exceeds {signal_engine.config.max_spread_pct:.6%}"
+        return "no_signal: order-flow inputs passed reported gates but engine returned no signal"
+    return "no_signal: no engine-specific diagnostic is defined"
+
+
 def run_coinbase_websocket_paper_cycles(
     coordinator,
     symbol: str = "BTC-USD",
@@ -210,7 +282,7 @@ def run_coinbase_websocket_paper_cycles(
                 } for signal in signals],
                 "status": "signal" if signals else "no_signal",
                 "no_signal_reason": None if signals else
-                    "no_signal: Coinbase snapshot did not satisfy this engine's current input and threshold requirements",
+                    _coinbase_no_signal_reason(engine_name, signal_engine, event.quote),
             })
         consensus = router.route(raw_signals) if router is not None else []
         cycle = coordinator.run_events(
