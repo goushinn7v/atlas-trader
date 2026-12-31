@@ -324,3 +324,51 @@ def test_websocket_event_rejects_mismatched_symbol_and_crossed_book():
     with pytest.raises(ValueError, match="mismatched"):
         build_binance_depth_trade_event("BTCUSDT", 1, depth, trade)
 
+def test_websocket_paper_cycles_forward_public_events_to_coordinator():
+    import json
+    from atlas.public_websocket import run_binance_websocket_paper_cycles
+
+    messages = []
+    for index in range(2):
+        stamp = 1735689600000 + index * 1000
+        messages.extend([
+            {"data": {"e": "depthUpdate", "s": "BTCUSDT", "E": stamp,
+                      "b": [["60000", "3"]], "a": [["60001", "1"]]}},
+            {"data": {"e": "trade", "s": "BTCUSDT", "T": stamp + 1,
+                      "p": str(60000.5 + index), "t": index + 1}},
+        ])
+
+    class FakeConnection:
+        def recv(self):
+            return json.dumps(messages.pop(0))
+        def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+    def factory(url, timeout, enable_multithread):
+        return connection
+
+    class Coordinator:
+        def __init__(self):
+            self.received = []
+        def run_events(self, cycle_id, events):
+            self.received.append(events[0])
+            return {"timestamp": events[0].quote.timestamp.isoformat(),
+                    "quotes_received": 1, "signals_count": 0,
+                    "submitted_count": 0, "fills_count": 0, "status": "healthy"}
+        def monitor(self):
+            return {"cycles_completed": len(self.received),
+                    "market_data_quality": {"accepted_count": len(self.received),
+                                             "rejected_count": 0},
+                    "reconciliation": {"matches": True}}
+
+    coordinator = Coordinator()
+    result = run_binance_websocket_paper_cycles(
+        coordinator, count=2, websocket_factory=factory
+    )
+    assert len(result["cycles"]) == 2
+    assert len(coordinator.received) == 2
+    assert result["source"].endswith("depth5 + trade streams")
+    assert result["cycles"][0]["quotes_received"] == 1
+    assert connection.closed
+
