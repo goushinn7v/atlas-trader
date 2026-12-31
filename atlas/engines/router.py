@@ -25,7 +25,7 @@ class SignalRouter:
             if not math.isfinite(signal.confidence) or not math.isfinite(signal.strength):
                 ignored += 1
                 continue
-            groups[(signal.asset.asset_class, signal.asset.symbol)].append(signal)
+            groups[(signal.asset.asset_class.value, signal.asset.symbol)].append(signal)
         diagnostics = []
         for (asset_class, symbol), group in groups.items():
             by_engine = {}
@@ -47,7 +47,7 @@ class SignalRouter:
                 else:
                     reason = "approved"
             diagnostics.append({
-                "asset_class": asset_class.value, "symbol": symbol, "side": side,
+                "asset_class": asset_class, "symbol": symbol, "side": side,
                 "engines": sorted({s.engine for s in chosen}),
                 "engine_count": len({s.engine for s in chosen}), "score": score,
                 "required_engines": self.min_engines,
