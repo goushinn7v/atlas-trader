@@ -35,7 +35,7 @@ def runtime_build_info():
             ).strip()
         except Exception:
             commit = "unavailable"
-    source = inspect.getsource(run_sma_backtest)
+    source = inspect.getsource(backtest_module.run_sma_backtest)
     fix_marker = "not (force_close_at_end and i == len(px) - 1)"
     return {
         "git_commit_sha": commit,
