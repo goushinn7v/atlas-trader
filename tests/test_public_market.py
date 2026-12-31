@@ -480,3 +480,36 @@ def test_signal_router_diagnoses_independent_engine_and_score_rejections():
         signal("momentum", 0.9, 0.9),
     ])
     assert approved[0]["reason"] == "approved"
+
+
+def test_coinbase_engine_no_signal_reasons_are_specific_to_missing_inputs():
+    from types import SimpleNamespace
+    from atlas.engines.momentum import MomentumEngine
+    from atlas.engines.volatility import VolatilityEngine
+    from atlas.engines.whale import WhaleFlowEngine
+    from atlas.engines.arbitrage import ArbitrageEngine
+    from atlas.engines.order_flow import OrderFlowEngine
+    from atlas.public_coinbase import _coinbase_no_signal_reason
+
+    quote = SimpleNamespace(
+        metadata={
+            "orderbook_imbalance": 0.05,
+            "realized_volatility": None,
+        },
+        bid=60000.0, ask=60001.0, last=60000.5,
+    )
+    assert "no observed polling return history" in _coinbase_no_signal_reason(
+        "momentum", MomentumEngine(), quote
+    )
+    assert "does not supply rolling realized volatility" in _coinbase_no_signal_reason(
+        "volatility", VolatilityEngine(), quote
+    )
+    assert "does not classify or verify large-flow events" in _coinbase_no_signal_reason(
+        "whale_flow", WhaleFlowEngine(), quote
+    )
+    assert "one venue only" in _coinbase_no_signal_reason(
+        "arbitrage", ArbitrageEngine(), quote
+    )
+    assert "below_threshold" in _coinbase_no_signal_reason(
+        "order_flow", OrderFlowEngine(), quote
+    )
