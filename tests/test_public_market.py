@@ -162,6 +162,16 @@ def test_public_paper_cycle_exposes_per_engine_and_consensus_diagnostics():
     assert diagnostic["consensus_engines"] == ["order_flow"]
     assert diagnostic["engines"][0]["status"] == "signal"
 
+    assert diagnostic["engines"][0]["no_signal_reason"] is None
+
+    balanced = run_binance_spot_paper_cycles(
+        DiagnosticCoordinator(), count=1, http_get=_fake_get,
+        sleep=lambda _seconds: None,
+    )
+    balanced_engine = balanced["cycles"][0]["signal_diagnostics"]["engines"][0]
+    assert balanced_engine["status"] == "no_signal"
+    assert balanced_engine["no_signal_reason"].startswith("below_threshold_or_quality_gate:")
+
 
 
 def test_public_polling_exposes_explicit_multi_horizon_returns():
