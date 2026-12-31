@@ -218,6 +218,15 @@ if broker.fills:
             "现金": replay_cash,
             "累计已实现盈亏": replay_realized,
         })
+    # Append the authoritative current portfolio snapshot so the reconstructed
+    # curve closes at the same marked equity shown by the account summary.
+    current_portfolio = broker.portfolio()
+    equity_points.append({
+        "时间": max(fill.timestamp for fill in ordered_fills),
+        "权益": float(current_portfolio.equity),
+        "现金": float(current_portfolio.cash),
+        "累计已实现盈亏": float(current_portfolio.realized_pnl),
+    })
     equity_frame = pd.DataFrame(equity_points)
     equity_frame["时间"] = pd.to_datetime(equity_frame["时间"], utc=True)
     # Keep every fill event, including fills sharing the same timestamp.
