@@ -20,6 +20,7 @@ from atlas.robust_research import robust_sma_holdout
 from atlas.cost_sensitivity import fixed_parameter_cost_sensitivity
 from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
 from atlas import trade_audit as trade_audit_module
+from atlas.trend_filter_research import trend_filter_holdout
 from atlas.backtest import run_sma_backtest
 
 
