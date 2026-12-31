@@ -149,6 +149,13 @@ if _persist["durable"]:
                     f"云端更新时间：{check['updated_at'] or '数据库未提供'} · "
                     f"云端持仓：{check['remote_positions']} 项 · 云端成交：{check['remote_fills']} 笔"
                 )
+                if check.get("differences"):
+                    st.caption("以下为只读字段差异摘要，不包含密钥，也不会修改账户：")
+                    st.dataframe(
+                        pd.DataFrame(check["differences"]),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
         except Exception as exc:
             st.error(f"模拟账户存档核对失败：{exc}")
 else:
