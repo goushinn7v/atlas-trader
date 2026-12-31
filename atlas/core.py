@@ -104,6 +104,13 @@ class PaperTradingEngine:
     def process(self, quotes: list[Quote]) -> dict:
         if not quotes:
             raise ValueError("At least one quote is required.")
+        # Fail closed before any strategy can turn malformed market data into an order.
+        for quote in quotes:
+            timestamp = quote.timestamp
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                raise ValueError(f"Quote timestamp must be timezone-aware: {quote.asset.symbol}")
+            if quote.bid > quote.ask:
+                raise ValueError(f"Crossed market quote rejected: {quote.asset.symbol}")
         raw_signals: list[Signal] = []
         for name in sorted(self.signal_engines):
             raw_signals.extend(self.signal_engines[name].evaluate(quotes))
