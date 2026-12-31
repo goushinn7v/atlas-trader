@@ -99,7 +99,10 @@ def run_risk_managed_sma_backtest(
                     order_qty = budget / (fill_price * (1 + fee_rate)) if budget > 0 else 0.0
                 else:
                     fill_price = mark * (1 - slip)
-                    order_qty = min(quantity, notional_cap / fill_price if fill_price else 0.0)
+                    # RiskManager checks quantity * reference_price (mark), not the
+                    # slipped execution price. Size against the same reference
+                    # price so sell orders stay within max_trade_notional.
+                    order_qty = min(quantity, notional_cap / mark if mark else 0.0) * (1.0 - 1e-8)
                 if order_qty > 1e-12:
                     request = OrderRequest(
                         asset=Asset(symbol=symbol, asset_class=asset_class, venue="backtest"),
