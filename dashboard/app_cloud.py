@@ -182,7 +182,7 @@ if integrity.get("diagnostics"):
         )
 if st.button("重新执行账户完整性检查", use_container_width=True):
     st.rerun()
-st.warning("模拟交易专用。当前演示行情为合成数据，不是真实市场行情；不会连接券商或交易所。")
+st.warning("模拟交易专用。演示模块使用合成行情；公开行情验证仅读取交易所公开市场数据，不连接账户、不调用下单接口、不执行实盘交易。")
 
 st.subheader("公开行情接入验证 · PAPER ONLY")
 st.caption("通过 Binance 无需密钥的公开现货行情接口读取 BTCUSDT 最优买卖价与最新成交价；连续轮询 10 次，逐条经过行情质量门和模拟执行协调器。不会调用交易所下单接口，也不会自动成交。")
