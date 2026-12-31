@@ -23,6 +23,7 @@ from atlas import trade_audit as trade_audit_module
 from atlas import trend_filter_research as trend_filter_module
 from atlas import backtest as backtest_module
 from atlas import trade_loss_attribution as trade_loss_module
+from atlas import short_term_trade_filter as short_term_filter_module
 
 
 def runtime_build_info():
@@ -144,6 +145,18 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                 )
                 trade_loss_module = importlib.reload(trade_loss_module)
                 loss_attribution = trade_loss_module.trade_loss_attribution(prices[split:], dates[split:], audit["trades"], trend_window=50)
+                short_term_filter_module = importlib.reload(short_term_filter_module)
+                trade_management = short_term_filter_module.short_term_trade_filter_holdout(
+                    prices, dates,
+                    fast_window=robust["selected"]["fast_window"],
+                    slow_window=robust["selected"]["slow_window"],
+                    initial_cash=float(initial_cash),
+                    holdout_fraction=holdout_pct / 100.0,
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=float(fee_pct) / 100.0,
+                    slippage_bps=float(slippage),
+                    periods_per_year=252,
+                )
                 payload["results"][symbol] = {
                     "source": raw.attrs.get("source", "数据源未标注"),
                     "first_date": dates[0], "last_date": dates[-1], "bars": len(prices),
@@ -152,6 +165,7 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     "cost_sensitivity": stress,
                     "trade_execution_audit": audit,
                     "trade_loss_attribution": loss_attribution,
+                    "short_term_trade_filter": trade_management,
                     "trend_filter_research": trend_filter,
                 }
         st.session_state["benchmark_diagnostics_payload"] = payload
@@ -235,6 +249,29 @@ if payload:
         st.dataframe(pd.DataFrame.from_dict(attribution["by_entry_regime"], orient="index").rename_axis("入场阶段").reset_index(), use_container_width=True, hide_index=True)
         with st.expander(symbol + " · 逐笔损耗归因"):
             st.dataframe(pd.DataFrame(attribution["trades"]), use_container_width=True, hide_index=True)
+
+    st.subheader("短周期交易过滤与持仓管理实验（独立留出集）")
+    st.caption("固定原始 SMA 参数；入场连续确认与最短持仓参数仅在留出集之前的三个验证块中选择。")
+    for symbol, item in payload["results"].items():
+        research = item["short_term_trade_filter"]
+        st.markdown(f"**{symbol} · 训练验证选择：连续确认 {research['selected_controls']['entry_confirmation_bars']} 根；最短持仓 {research['selected_controls']['minimum_holding_bars']} 根**")
+        comparison = []
+        for name, row in research["holdout_comparison"].items():
+            comparison.append({
+                "模型": "原始 SMA 基准" if name == "baseline_sma" else "过滤与持仓管理",
+                "留出收益%": round(row["strategy_return_pct"], 2),
+                "现金基准%": round(row["cash_return_pct"], 2),
+                "买入持有%": round(row["buy_hold_return_pct"], 2),
+                "超额现金百分点": round(row["excess_vs_cash_pct"], 2),
+                "超额买入持有百分点": round(row["excess_vs_buy_hold_pct"], 2),
+                "最大回撤%": round(row["max_drawdown_pct"], 2),
+                "交易次数": row["trades"],
+                "费用+滑点": round(row["fees_paid"] + row["slippage_paid"], 2),
+            })
+        st.dataframe(pd.DataFrame(comparison), use_container_width=True, hide_index=True)
+        st.caption(f"交易次数变化：{research['trade_frequency_change']['baseline_round_trips']} → {research['trade_frequency_change']['filtered_round_trips']}")
+        with st.expander(f"{symbol} · 训练验证参数评分"):
+            st.dataframe(pd.DataFrame(research["selection_scores"]), use_container_width=True, hide_index=True)
 
     st.subheader("逐笔交易与信号时点审计（留出集）")
     for symbol, item in payload["results"].items():
