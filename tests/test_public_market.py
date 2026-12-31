@@ -147,7 +147,7 @@ def test_public_paper_cycle_exposes_per_engine_and_consensus_diagnostics():
         symbol = params["symbol"]
         if url.endswith("/bookTicker"):
             return FakeResponse({
-                "symbol": symbol, "bidPrice": "60000.0", "bidQty": "3",
+                "symbol": symbol, "bidPrice": "60000.0", "bidQty": "9",
                 "askPrice": "60001.0", "askQty": "1",
             })
         return FakeResponse({"symbol": symbol, "price": "60000.5"})
