@@ -75,7 +75,7 @@ def test_all_five_signal_producers_route_through_risk_to_paper_fill():
     assert len(broker.fills) == 1
     assert broker.portfolio().positions[0].asset.symbol == "BTCUSDT"
     order = manager.list_orders()[0]
-    assert set(order.signal_engine.split(",")) == {
+    assert set(order.request.signal_engine.split(",")) == {
         "order_flow", "momentum", "volatility", "whale_flow", "arbitrage"
     }
 
