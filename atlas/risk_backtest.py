@@ -58,10 +58,12 @@ def run_risk_managed_sma_backtest(
             session_day = date.fromisoformat(str(labels[i])[:10])
         except (TypeError, ValueError):
             session_day = fallback_day
+        # Update each historical bar exactly once. risk_snapshot() also updates
+        # state using today's date, which can silently reset historical daily
+        # circuit-breaker state when replaying dated bars.
         manager.update_portfolio_state(pf, session_day)
-        snapshot = manager.risk_snapshot(pf)
         peak = max(peak, pf.equity)
-        alert_rows = snapshot["stop_loss_breaches"]
+        alert_rows = manager.stop_loss_breaches(pf)
         for alert in alert_rows:
             stop_alerts.append({"bar": labels[i], **alert})
         action = "HOLD"
@@ -122,9 +124,15 @@ def run_risk_managed_sma_backtest(
                       "stop_loss_alerts": len(alert_rows),
                       "max_drawdown_tripped": manager.max_drawdown_tripped})
     final_equity = cash + quantity * px[-1]
-    max_dd = max((max(0.0, (max(p["equity"] for p in curve[:i+1]) - row["equity"]) /
-                            max(p["equity"] for p in curve[:i+1]))
-                  for i, row in enumerate(curve)), default=0.0)
+    # Calculate drawdown from the complete mark-to-market equity series,
+    # including the final bar, independently of order-generation timing.
+    running_peak = initial_cash
+    max_dd = 0.0
+    for row in curve:
+        running_peak = max(running_peak, row["equity"])
+        if running_peak > 0:
+            max_dd = max(max_dd, (running_peak - row["equity"]) / running_peak)
+    max_dd = max(max_dd, (running_peak - final_equity) / running_peak if running_peak > 0 else 0.0)
     return {
         "initial_cash": initial_cash, "final_equity": final_equity,
         "total_return_pct": (final_equity / initial_cash - 1) * 100,
