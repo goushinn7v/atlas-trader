@@ -372,3 +372,58 @@ def test_websocket_paper_cycles_forward_public_events_to_coordinator():
     assert result["cycles"][0]["quotes_received"] == 1
     assert connection.closed
 
+
+
+def test_coinbase_product_normalization_and_event_building():
+    from atlas.public_coinbase import normalize_product_id, build_coinbase_event
+    assert normalize_product_id("BTCUSDT") == "BTC-USD"
+    book = {"bids": {60000.0: 3.0, 59999.0: 2.0}, "asks": {60001.0: 1.0, 60002.0: 1.0}}
+    event = build_coinbase_event("BTC-USD", 1, book, {
+        "price": "60000.5", "trade_id": "abc", "side": "BUY",
+        "time": "2026-12-31T11:00:00Z",
+    })
+    assert event.quote.bid == 60000
+    assert event.quote.ask == 60001
+    assert event.quote.last == 60000.5
+    assert event.quote.metadata["orderbook_imbalance"] == pytest.approx(3 / 7)
+    assert event.quote.metadata["trade_id"] == "abc"
+
+
+def test_coinbase_websocket_subscribes_public_channels_and_forwards_paper_events():
+    import json
+    from atlas.public_coinbase import collect_coinbase_spot_websocket_events
+
+    class FakeConnection:
+        def __init__(self):
+            self.sent = []
+            self.closed = False
+            self.messages = [
+                {"channel": "l2_data", "events": [{"type": "snapshot", "product_id": "BTC-USD",
+                    "updates": [
+                        {"side": "bid", "price_level": "60000", "new_quantity": "3"},
+                        {"side": "ask", "price_level": "60001", "new_quantity": "1"}]}]},
+                {"channel": "market_trades", "events": [{"type": "update", "trades": [
+                    {"product_id": "BTC-USD", "price": "60000.5", "trade_id": "t1",
+                     "side": "BUY", "time": "2026-12-31T11:00:00Z"}]}]},
+                {"channel": "l2_data", "events": [{"type": "update", "product_id": "BTC-USD",
+                    "updates": [{"side": "bid", "price_level": "60000", "new_quantity": "4"}]}]},
+                {"channel": "market_trades", "events": [{"type": "update", "trades": [
+                    {"product_id": "BTC-USD", "price": "60000.7", "trade_id": "t2",
+                     "side": "BUY", "time": "2026-12-31T11:00:01Z"}]}]},
+            ]
+        def send(self, value):
+            self.sent.append(json.loads(value))
+        def recv(self):
+            return json.dumps(self.messages.pop(0))
+        def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+    def factory(url, timeout, enable_multithread):
+        assert url == "wss://advanced-trade-ws.coinbase.com"
+        return connection
+    events = collect_coinbase_spot_websocket_events("BTCUSDT", 2, websocket_factory=factory)
+    assert [e.quote.last for e in events] == [60000.5, 60000.7]
+    assert {m["channel"] for m in connection.sent} == {"level2", "market_trades", "heartbeats"}
+    assert all("jwt" not in m for m in connection.sent)
+    assert connection.closed
