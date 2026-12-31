@@ -1,4 +1,8 @@
 """End-to-end paper-only integration coverage for the six signal modules."""
+from datetime import datetime, timezone
+
+import pytest
+
 from atlas.core import EngineConfig, PaperTradingEngine
 from atlas.engines.arbitrage import ArbitrageEngine
 from atlas.engines.momentum import MomentumEngine
@@ -7,6 +11,7 @@ from atlas.engines.router import SignalRouter
 from atlas.engines.volatility import VolatilityEngine
 from atlas.engines.whale import WhaleFlowEngine
 from atlas.execution import PaperExecutionCoordinator
+from atlas.market_replay import MarketEvent
 from atlas.models import Asset, AssetClass, Quote
 from atlas.orders import PaperOrderManager
 from atlas.paper_broker import PaperBroker
@@ -65,8 +70,8 @@ def test_all_five_signal_producers_route_through_risk_to_paper_fill():
     coordinator, manager, broker = _coordinator()
     result = coordinator.run_cycle("module-integration-001", _quotes())
 
-    assert result["signals_count"] >= 5  # multiple quotes may produce multiple signals per module
-    assert result["routed_signals_count"] >= 5  # router deduplicates by module, not by quote
+    assert result["signals_count"] >= 5
+    assert result["routed_signals_count"] >= 5
     assert result["submitted_count"] == 1
     assert result["fills_count"] == 1
     assert result["mode"] == "paper_only"
@@ -91,10 +96,7 @@ def test_module_integration_cycle_is_idempotent():
     assert coordinator.monitor()["cycles_completed"] == 1
 
 
-
 def test_engine_rejects_crossed_quote_before_signal_or_order_processing():
-    import pytest
-
     coordinator, manager, broker = _coordinator()
     quotes = _quotes()
     quotes[0].bid = 101.0
@@ -105,3 +107,57 @@ def test_engine_rejects_crossed_quote_before_signal_or_order_processing():
 
     assert manager.list_orders() == []
     assert broker.fills == []
+
+
+def test_quality_gate_is_wired_into_event_execution_for_ten_cycles():
+    coordinator, manager, broker = _coordinator()
+    now = datetime.now(timezone.utc)
+    results = []
+    for sequence in range(1, 11):
+        quotes = _quotes()
+        event = MarketEvent(
+            event_id=f"provider-event-{sequence}",
+            sequence=sequence,
+            quote=quotes[0],
+        )
+        results.append(coordinator.run_events(f"quality-cycle-{sequence}", [event], now=now))
+
+    monitor = coordinator.monitor()
+    assert len(results) == 10
+    assert monitor["cycles_completed"] == 10
+    assert monitor["market_data_quality"]["accepted_count"] == 10
+    assert monitor["market_data_quality"]["rejected_count"] == 0
+    assert monitor["reconciliation"]["matches"] is True
+    assert all(result["mode"] == "paper_only" for result in results)
+
+
+def test_quality_gate_blocks_events_during_disconnect_until_snapshot_resync():
+    coordinator, manager, broker = _coordinator()
+    now = datetime.now(timezone.utc)
+    coordinator.mark_feed_disconnected()
+    event = MarketEvent("outage-event", 1, _quotes()[0])
+
+    with pytest.raises(ValueError, match="resync_required"):
+        coordinator.run_events("blocked-during-outage", [event], now=now)
+    assert manager.list_orders() == []
+    assert broker.fills == []
+
+    coordinator.mark_feed_reconnected(snapshot_sequence=20)
+    resumed = MarketEvent("after-resync", 21, _quotes()[0])
+    result = coordinator.run_events("after-resync-cycle", [resumed], now=now)
+    assert result["market_data_quality"]["accepted_count"] == 1
+    assert result["reconciliation"]["matches"] is True
+
+
+def test_quality_gate_rejects_sequence_gap_before_order_processing():
+    coordinator, manager, broker = _coordinator()
+    now = datetime.now(timezone.utc)
+    first = MarketEvent("sequence-one", 1, _quotes()[0])
+    coordinator.run_events("sequence-one-cycle", [first], now=now)
+    gap = MarketEvent("sequence-three", 3, _quotes()[0])
+
+    with pytest.raises(ValueError, match="sequence_gap"):
+        coordinator.run_events("sequence-gap-cycle", [gap], now=now)
+
+    assert len(manager.list_orders()) <= 1
+    assert broker.reconcile()["matches"] is True
