@@ -131,6 +131,21 @@ def test_quality_gate_is_wired_into_event_execution_for_ten_cycles():
     assert all(result["mode"] == "paper_only" for result in results)
 
 
+def test_invalid_cycle_id_does_not_advance_market_data_sequence():
+    coordinator, manager, broker = _coordinator()
+    now = datetime.now(timezone.utc)
+    event = MarketEvent("must-not-consume", 1, _quotes()[0])
+
+    with pytest.raises(ValueError, match="cycle_id is required"):
+        coordinator.run_events("   ", [event], now=now)
+
+    quality = coordinator.monitor()["market_data_quality"]
+    assert quality["accepted_count"] == 0
+    assert quality["last_sequence"] is None
+    assert manager.list_orders() == []
+    assert broker.fills == []
+
+
 def test_quality_gate_blocks_events_during_disconnect_until_snapshot_resync():
     coordinator, manager, broker = _coordinator()
     now = datetime.now(timezone.utc)
