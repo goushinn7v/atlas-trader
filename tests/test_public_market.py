@@ -162,6 +162,25 @@ def test_public_paper_cycle_exposes_per_engine_and_consensus_diagnostics():
     assert diagnostic["consensus_engines"] == ["order_flow"]
     assert diagnostic["engines"][0]["status"] == "signal"
 
+    assert diagnostic["engines"][0]["no_signal_reason"] is None
+
+    def balanced_get(url, params, headers, timeout):
+        symbol = params["symbol"]
+        if url.endswith("/bookTicker"):
+            return FakeResponse({
+                "symbol": symbol, "bidPrice": "60000.0", "bidQty": "1",
+                "askPrice": "60001.0", "askQty": "1",
+            })
+        return FakeResponse({"symbol": symbol, "price": "60000.5"})
+
+    balanced = run_binance_spot_paper_cycles(
+        DiagnosticCoordinator(), count=1, http_get=balanced_get,
+        sleep=lambda _seconds: None,
+    )
+    balanced_engine = balanced["cycles"][0]["signal_diagnostics"]["engines"][0]
+    assert balanced_engine["status"] == "no_signal"
+    assert balanced_engine["no_signal_reason"].startswith("below_threshold_or_quality_gate:")
+
 
 
 def test_public_polling_exposes_explicit_multi_horizon_returns():

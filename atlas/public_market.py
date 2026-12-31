@@ -172,6 +172,54 @@ def run_binance_spot_paper_cycles(
         for engine_name, signal_engine in sorted(engine_map.items()):
             engine_signals = signal_engine.evaluate([event.quote])
             diagnostic_signals.extend(engine_signals)
+            no_signal_reason = None
+            if not engine_signals:
+                metadata = event.quote.metadata
+                if engine_name == "momentum":
+                    lookbacks = metadata.get("return_lookbacks")
+                    raw_return = metadata.get("return_lookback")
+                    if isinstance(lookbacks, dict) and lookbacks:
+                        raw_return = next((lookbacks[key] for key in ("poll_10", "poll_5", "poll_1") if key in lookbacks), raw_return)
+                    if raw_return is None:
+                        no_signal_reason = "missing_input: observed polling return is not available yet"
+                    else:
+                        try:
+                            threshold = signal_engine.config.min_abs_return
+                            no_signal_reason = f"below_threshold: absolute return {abs(float(raw_return)):.6%} is below {threshold:.6%}"
+                        except (TypeError, ValueError, AttributeError):
+                            no_signal_reason = "invalid_input: polling return is not numeric"
+                elif engine_name == "volatility":
+                    raw_vol = metadata.get("realized_volatility")
+                    if raw_vol is None:
+                        no_signal_reason = "missing_input: five one-poll returns are not available yet"
+                    else:
+                        try:
+                            if float(raw_vol) < signal_engine.config.elevated_threshold:
+                                no_signal_reason = f"below_threshold: realized volatility {float(raw_vol):.6%} is below {signal_engine.config.elevated_threshold:.6%}"
+                            elif signal_engine.config.directional_breakout_required and metadata.get("volatility_breakout_direction") not in {"buy", "sell"}:
+                                no_signal_reason = "missing_direction: elevated volatility has no explicit breakout direction"
+                            else:
+                                no_signal_reason = "no_signal: volatility conditions did not produce a directional signal"
+                        except (TypeError, ValueError):
+                            no_signal_reason = "invalid_input: realized volatility is not numeric"
+                elif engine_name == "whale_flow":
+                    event_data = metadata.get("large_flow_event")
+                    no_signal_reason = ("missing_input: verified large_flow_event is not supplied"
+                                        if not isinstance(event_data, dict) else
+                                        "unverified_or_incomplete_input: event needs verified=true, buy/sell direction, valid scores, source and event_id")
+                elif engine_name == "arbitrage":
+                    no_signal_reason = "missing_input: requires at least two venues plus cost, depth and two-leg readiness fields"
+                elif engine_name == "order_flow":
+                    imbalance = metadata.get("orderbook_imbalance")
+                    if imbalance is None:
+                        no_signal_reason = "missing_input: top-of-book imbalance or aggressive trade volumes are unavailable"
+                    else:
+                        try:
+                            no_signal_reason = f"below_threshold_or_quality_gate: imbalance={float(imbalance):.6f}; minimum={signal_engine.config.min_imbalance:.6f}, spread must be <= {signal_engine.config.max_spread_pct:.6%}"
+                        except (TypeError, ValueError, AttributeError):
+                            no_signal_reason = "invalid_input: order-flow imbalance is not numeric"
+                else:
+                    no_signal_reason = "no_signal: engine returned no signal; no engine-specific diagnostic is defined"
             engine_diagnostics.append({
                 "engine": engine_name,
                 "signals": [
@@ -184,6 +232,7 @@ def run_binance_spot_paper_cycles(
                     for signal in engine_signals
                 ],
                 "status": "signal" if engine_signals else "no_signal",
+                "no_signal_reason": no_signal_reason,
             })
         routed_diagnostics = (
             coordinator.engine.router.route(diagnostic_signals)

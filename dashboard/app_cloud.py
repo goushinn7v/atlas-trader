@@ -244,7 +244,7 @@ if public_result:
         "序号是本地轮询计数，不是交易所推送序号；REST 轮询快照不等同于 WebSocket 实时逐笔行情。"
     )
     st.subheader("策略引擎信号诊断")
-    st.caption("逐轮显示五个引擎的信号结果及路由共识。无信号表示本轮未触发；当前引擎接口不提供逐条未触发原因。")
+    st.caption("逐轮显示五个引擎的信号结果、结构化未触发原因及路由共识；原因是基于本轮输入和引擎门槛的诊断，不改变策略决策。")
     diagnostic_rows = []
     raw_total = 0
     consensus_total = 0
@@ -268,7 +268,7 @@ if public_result:
                         "方向": "—",
                         "置信度": "—",
                         "强度": "—",
-                        "说明": "本轮未触发；引擎未返回具体未触发原因",
+                        "说明": engine.get("no_signal_reason") or "本轮未触发；暂无结构化原因",
                     })
                 else:
                     for signal in signals:
