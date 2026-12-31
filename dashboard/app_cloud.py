@@ -7,6 +7,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import streamlit as st
 import pandas as pd
+import altair as alt
 from atlas.paper_broker import PaperBroker
 from atlas.orders import PaperOrderManager
 from atlas.demo import run_demo
@@ -235,14 +236,32 @@ if broker.fills:
     # Use a monotonic event index for plotting: multiple fills can share the
     # same timestamp, which can collapse the datetime x-axis in Streamlit.
     equity_frame["事件序号"] = range(len(equity_frame))
-    st.line_chart(
-        equity_frame,
-        x="事件序号",
-        y="权益",
-        x_label="成交事件顺序",
-        y_label="账户权益",
-        use_container_width=True,
+    equity_min = float(equity_frame["权益"].min())
+    equity_max = float(equity_frame["权益"].max())
+    equity_span = equity_max - equity_min
+    scale_padding = equity_span * 0.2 if equity_span > 0 else max(abs(equity_min) * 1e-6, 0.01)
+    equity_chart = (
+        alt.Chart(equity_frame)
+        .mark_line(point=True)
+        .encode(
+            x=alt.X("事件序号:Q", title="成交事件顺序", axis=alt.Axis(tickMinStep=1)),
+            y=alt.Y(
+                "权益:Q",
+                title="账户权益",
+                scale=alt.Scale(
+                    domain=[equity_min - scale_padding, equity_max + scale_padding],
+                    zero=False,
+                ),
+            ),
+            tooltip=[
+                alt.Tooltip("事件序号:Q", title="成交事件"),
+                alt.Tooltip("时间:T", title="时间"),
+                alt.Tooltip("权益:Q", title="账户权益", format=",.4f"),
+            ],
+        )
+        .properties(height=360)
     )
+    st.altair_chart(equity_chart, use_container_width=True)
     daily = equity_frame.copy()
     daily["日期"] = daily["时间"].dt.strftime("%Y-%m-%d")
     daily_summary = daily.groupby("日期", as_index=False).agg(
