@@ -1,0 +1,221 @@
+"""Read-only Coinbase Advanced Trade public WebSocket market data for PAPER research."""
+from __future__ import annotations
+
+import json
+import math
+import re
+from datetime import datetime, timezone
+from typing import Callable
+
+import websocket
+
+from atlas.market_replay import MarketEvent
+from atlas.models import Asset, AssetClass, Quote
+
+WS_URL = "wss://advanced-trade-ws.coinbase.com"
+TIMEOUT_SECONDS = 10
+
+
+def normalize_product_id(symbol: str) -> str:
+    value = symbol.strip().upper().replace("/", "-").replace("_", "-")
+    if "-" not in value:
+        if value.endswith("USDT"):
+            value = value[:-4] + "-USD"
+        elif value.endswith("USD"):
+            value = value[:-3] + "-USD"
+        else:
+            raise ValueError("Coinbase product must be a USD pair, e.g. BTC-USD or BTCUSDT.")
+    if not re.fullmatch(r"[A-Z0-9]{2,15}-USD", value):
+        raise ValueError("Only Coinbase USD spot products are supported, e.g. BTC-USD.")
+    return value
+
+
+def _number(value, field: str, *, allow_zero: bool = False) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid Coinbase {field}.") from exc
+    if not math.isfinite(number) or number < 0 or (number == 0 and not allow_zero):
+        raise ValueError(f"Invalid Coinbase {field}.")
+    return number
+
+
+def _apply_l2(book: dict, message: dict, product_id: str) -> None:
+    if message.get("channel") != "l2_data":
+        return
+    for event in message.get("events", []):
+        if event.get("product_id") != product_id:
+            continue
+        kind = event.get("type")
+        if kind == "snapshot":
+            book["bids"].clear()
+            book["asks"].clear()
+        if kind not in {"snapshot", "update"}:
+            continue
+        for update in event.get("updates", []):
+            side = update.get("side")
+            if side not in {"bid", "ask"}:
+                continue
+            price = _number(update.get("price_level"), "price level")
+            quantity = _number(update.get("new_quantity"), "quantity", allow_zero=True)
+            levels = book["bids"] if side == "bid" else book["asks"]
+            if quantity == 0:
+                levels.pop(price, None)
+            else:
+                levels[price] = quantity
+
+
+def _extract_trades(message: dict, product_id: str) -> list[dict]:
+    trades = []
+    if message.get("channel") != "market_trades":
+        return trades
+    for event in message.get("events", []):
+        for trade in event.get("trades", []):
+            if trade.get("product_id", product_id) == product_id:
+                trades.append(trade)
+    return trades
+
+
+def build_coinbase_event(product_id: str, sequence: int, book: dict, trade: dict) -> MarketEvent:
+    bids = sorted(book["bids"].items(), reverse=True)[:5]
+    asks = sorted(book["asks"].items())[:5]
+    if not bids or not asks:
+        raise ValueError("Coinbase level2 book has no bid or ask levels yet.")
+    bid, bid_qty = bids[0]
+    ask, ask_qty = asks[0]
+    if bid >= ask:
+        raise ValueError("Coinbase level2 book is crossed or locked.")
+    last = _number(trade.get("price"), "trade price")
+    bid_depth = sum(q for _, q in bids)
+    ask_depth = sum(q for _, q in asks)
+    trade_time = trade.get("time")
+    try:
+        timestamp = datetime.fromisoformat(trade_time.replace("Z", "+00:00")) if trade_time else datetime.now(timezone.utc)
+    except (AttributeError, ValueError):
+        timestamp = datetime.now(timezone.utc)
+    base = product_id.split("-")[0]
+    quote = Quote(
+        asset=Asset(symbol=product_id, asset_class=AssetClass.CRYPTO, venue="coinbase-advanced-trade"),
+        bid=bid, ask=ask, last=last, timestamp=timestamp,
+        source="coinbase_advanced_trade_public_websocket_level2_market_trades",
+        is_live=True,
+        metadata={
+            "receipt_timestamp": datetime.now(timezone.utc).isoformat(),
+            "bid_quantity": bid_qty,
+            "ask_quantity": ask_qty,
+            "orderbook_imbalance": (bid_depth - ask_depth) / (bid_depth + ask_depth),
+            "top_of_book_imbalance": (bid_qty - ask_qty) / (bid_qty + ask_qty),
+            "depth_levels": min(len(bids), len(asks)),
+            "depth_semantics": "Coinbase level2 maintained order book top five levels",
+            "trade_id": trade.get("trade_id"),
+            "trade_side": trade.get("side"),
+            "sequence_semantics": "Coinbase channel sequence_num is exchange feed sequence; local event counter identifies paired samples",
+        },
+    )
+    return MarketEvent(
+        event_id=f"coinbase:{product_id}:{sequence}:{timestamp.timestamp():.6f}",
+        sequence=sequence, quote=quote,
+    )
+
+
+def collect_coinbase_spot_websocket_events(
+    symbol: str = "BTC-USD",
+    count: int = 10,
+    *,
+    websocket_factory: Callable = websocket.create_connection,
+) -> list[MarketEvent]:
+    product_id = normalize_product_id(symbol)
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 20:
+        raise ValueError("count must be an integer between 1 and 20.")
+    connection = websocket_factory(WS_URL, timeout=TIMEOUT_SECONDS, enable_multithread=False)
+    book = {"bids": {}, "asks": {}}
+    latest_trade = None
+    events = []
+    subscribed = False
+    try:
+        for channel in ("level2", "market_trades", "heartbeats"):
+            connection.send(json.dumps({
+                "type": "subscribe",
+                "product_ids": [product_id],
+                "channel": channel,
+            }))
+        subscribed = True
+        while len(events) < count:
+            raw = connection.recv()
+            if raw is None:
+                raise RuntimeError("Coinbase WebSocket closed before enough market snapshots arrived.")
+            message = json.loads(raw)
+            if not isinstance(message, dict):
+                continue
+            if message.get("type") == "error":
+                raise RuntimeError(f"Coinbase subscription error: {message.get('message', 'unknown error')}")
+            if message.get("channel") == "l2_data":
+                _apply_l2(book, message, product_id)
+            trades = _extract_trades(message, product_id)
+            if trades:
+                latest_trade = trades[-1]
+            if message.get("channel") == "l2_data" and latest_trade and book["bids"] and book["asks"]:
+                event = build_coinbase_event(product_id, len(events) + 1, book, latest_trade)
+                if not events or event.quote.timestamp > events[-1].quote.timestamp:
+                    events.append(event)
+                    latest_trade = None
+    finally:
+        connection.close()
+    return events
+
+
+def run_coinbase_websocket_paper_cycles(
+    coordinator,
+    symbol: str = "BTC-USD",
+    count: int = 10,
+    *,
+    websocket_factory: Callable = websocket.create_connection,
+) -> dict:
+    events = collect_coinbase_spot_websocket_events(
+        symbol, count=count, websocket_factory=websocket_factory
+    )
+    results = []
+    engine_map = getattr(getattr(coordinator, "engine", None), "signal_engines", {})
+    router = getattr(getattr(coordinator, "engine", None), "router", None)
+    for event in events:
+        diagnostics, raw_signals = [], []
+        for engine_name, signal_engine in sorted(engine_map.items()):
+            signals = signal_engine.evaluate([event.quote])
+            raw_signals.extend(signals)
+            diagnostics.append({
+                "engine": engine_name,
+                "signals": [{
+                    "side": signal.side.value,
+                    "confidence": signal.confidence,
+                    "strength": signal.strength,
+                    "rationale": signal.rationale,
+                } for signal in signals],
+                "status": "signal" if signals else "no_signal",
+                "no_signal_reason": None if signals else
+                    "no_signal: Coinbase snapshot did not satisfy this engine's current input and threshold requirements",
+            })
+        consensus = router.route(raw_signals) if router is not None else []
+        cycle = coordinator.run_events(
+            f"public-coinbase:{event.event_id}", [event]
+        )
+        cycle["signal_diagnostics"] = {
+            "engines": diagnostics,
+            "raw_signal_count": len(raw_signals),
+            "consensus_signal_count": len(consensus),
+            "consensus_engines": sorted({signal.engine for signal in consensus}),
+        }
+        results.append(cycle)
+    return {
+        "symbol": normalize_product_id(symbol),
+        "cycles": results,
+        "monitor": coordinator.monitor(),
+        "source": "Coinbase Advanced Trade public WebSocket level2 + market_trades",
+        "sequence_semantics": "Coinbase channel sequence_num is exchange feed sequence; event counter identifies paired samples",
+        "signal_input_coverage": {
+            "order_book": "maintained Coinbase level2 order book; top five levels summarized",
+            "trade": "public market_trades channel",
+            "large_flow_event": "not classified or verified by this adapter",
+            "cross_venue_depth_and_costs": "not supplied by this adapter",
+            "volatility_direction": "not inferred; no directional breakout is fabricated",
+        },
+    }
