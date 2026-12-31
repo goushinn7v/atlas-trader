@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import statistics
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -265,9 +266,40 @@ def run_coinbase_websocket_paper_cycles(
         symbol, count=count, websocket_factory=websocket_factory
     )
     results = []
+    # Build strategy inputs only from observed Coinbase snapshots in this run.
+    # These are event-to-event horizons, not fabricated fixed-time candles.
+    price_history = []
+    observed_returns = []
     engine_map = getattr(getattr(coordinator, "engine", None), "signal_engines", {})
     router = getattr(getattr(coordinator, "engine", None), "router", None)
     for event in events:
+        price_history.append(event.quote.last)
+        lookbacks = {}
+        for horizon in (1, 5, 10):
+            if len(price_history) > horizon:
+                lookbacks[f"poll_{horizon}"] = (
+                    price_history[-1] / price_history[-1 - horizon] - 1
+                )
+        event.quote.metadata["return_lookbacks"] = lookbacks
+        if lookbacks:
+            # Compatibility field mirrors the shortest actually observed horizon.
+            event.quote.metadata["return_lookback"] = lookbacks.get(
+                "poll_1", lookbacks.get("poll_5", lookbacks.get("poll_10"))
+            )
+        if len(price_history) > 1:
+            observed_returns.append(price_history[-1] / price_history[-2] - 1)
+        if len(observed_returns) >= 5:
+            event.quote.metadata["realized_volatility"] = statistics.stdev(
+                observed_returns[-5:]
+            )
+            event.quote.metadata["realized_volatility_semantics"] = (
+                "sample_stddev_of_five_observed_coinbase_event_returns_not_annualized"
+            )
+        else:
+            event.quote.metadata["realized_volatility"] = None
+            event.quote.metadata["realized_volatility_semantics"] = (
+                "requires_five_observed_event_returns"
+            )
         diagnostics, raw_signals = [], []
         for engine_name, signal_engine in sorted(engine_map.items()):
             signals = signal_engine.evaluate([event.quote])
@@ -305,6 +337,8 @@ def run_coinbase_websocket_paper_cycles(
         "signal_input_coverage": {
             "order_book": "maintained Coinbase level2 order book; top five levels summarized",
             "trade": "public market_trades channel",
+            "return_lookbacks": "poll_1, poll_5 and poll_10 from actual Coinbase events; available after required snapshots",
+            "realized_volatility": "sample standard deviation of five observed Coinbase event-to-event returns; not annualized",
             "large_flow_event": "not classified or verified by this adapter",
             "cross_venue_depth_and_costs": "not supplied by this adapter",
             "volatility_direction": "not inferred; no directional breakout is fabricated",
