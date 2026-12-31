@@ -65,8 +65,10 @@ def test_whale_requires_verified_event_and_provenance():
 
 def test_arbitrage_requires_net_edge_depth_and_two_leg_readiness():
     a = q(venue="venue-a", estimated_total_cost_pct=0.001,
-          depth_sufficient=True, two_leg_executable=True)
-    b = q(venue="venue-b", depth_sufficient=True, two_leg_executable=True)
+          depth_sufficient=True, two_leg_executable=True).model_copy(
+              update={"bid": 98.0, "ask": 99.0, "last": 98.5})
+    b = q(venue="venue-b", depth_sufficient=True, two_leg_executable=True).model_copy(
+              update={"bid": 101.0, "ask": 102.0, "last": 101.5})
     signals = ArbitrageEngine(min_net_edge=0.001).evaluate([a, b])
     assert len(signals) == 1
     assert signals[0].metadata["net_edge"] > 0.001
@@ -76,7 +78,8 @@ def test_arbitrage_requires_net_edge_depth_and_two_leg_readiness():
 
 
 def test_arbitrage_rejects_missing_cost_estimate():
-    a, b = q(venue="venue-a"), q(venue="venue-b")
+    a = q(venue="venue-a").model_copy(update={"ask": 99.0, "last": 99.5})
+    b = q(venue="venue-b").model_copy(update={"bid": 101.0, "last": 100.5})
     assert ArbitrageEngine().evaluate([a, b]) == []
 
 
