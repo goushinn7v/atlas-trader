@@ -118,7 +118,7 @@ def test_ten_live_poll_events_are_forwarded_one_by_one_to_paper_coordinator():
     assert len(coordinator.events) == 10
     assert result["monitor"]["market_data_quality"]["accepted_count"] == 10
     assert result["sequence_semantics"].startswith("local polling counter")
-    assert result["signal_input_coverage"]["realized_volatility"] == "not supplied by this adapter"
+    assert "five one-poll returns" in result["signal_input_coverage"]["realized_volatility"]
     assert result["signal_input_coverage"]["large_flow_event"] == "not supplied by this adapter"
     assert "return_lookback" not in coordinator.events[0][1].quote.metadata
     assert coordinator.events[1][1].quote.metadata["return_lookback"] == pytest.approx(0.0)
@@ -197,3 +197,39 @@ def test_public_polling_exposes_explicit_multi_horizon_returns():
     final = coordinator.quotes[-1]
     assert final.metadata["return_lookbacks"]["poll_1"] == pytest.approx(160 / 60040)
     assert final.metadata["return_lookbacks"]["poll_5"] == pytest.approx(200 / 60000)
+
+
+
+def test_public_polling_exposes_non_annualized_rolling_volatility():
+    prices = iter([60000.0, 60000.0, 60600.0, 60000.0, 60600.0, 60000.0])
+
+    def volatile_get(url, params, headers, timeout):
+        symbol = params["symbol"]
+        if url.endswith("/bookTicker"):
+            return FakeResponse({
+                "symbol": symbol, "bidPrice": "60000.0", "bidQty": "1",
+                "askPrice": "60001.0", "askQty": "1",
+            })
+        return FakeResponse({"symbol": symbol, "price": str(next(prices))})
+
+    from atlas.public_market import run_binance_spot_paper_cycles
+
+    class CaptureCoordinator:
+        def __init__(self):
+            self.quotes = []
+
+        def run_events(self, cycle_id, events):
+            self.quotes.append(events[0].quote)
+            return {"signals_count": 0, "status": "healthy"}
+
+        def monitor(self):
+            return {"cycles_completed": len(self.quotes)}
+
+    coordinator = CaptureCoordinator()
+    run_binance_spot_paper_cycles(
+        coordinator, count=6, interval_seconds=0.5,
+        http_get=volatile_get, sleep=lambda _seconds: None,
+    )
+    final = coordinator.quotes[-1]
+    assert final.metadata["realized_volatility"] > 0
+    assert final.metadata["realized_volatility_semantics"].startswith("sample_stddev")
