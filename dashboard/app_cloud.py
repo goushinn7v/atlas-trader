@@ -170,6 +170,74 @@ c1.metric("账户权益", f"{broker.portfolio().equity:,.2f}")
 c2.metric("可用现金", f"{broker.portfolio().cash:,.2f}")
 c3.metric("累计已实现盈亏", f"{broker.portfolio().realized_pnl:,.2f}")
 
+st.subheader("历史权益与每日盈亏（成交事件重建）")
+st.caption("根据当前快照中的模拟成交按时间顺序重建；不是逐日持久化的历史净值，也不代表真实市场表现。未发生成交的日期不补造数据。")
+if broker.fills:
+    ordered_fills = sorted(broker.fills, key=lambda fill: fill.timestamp)
+    net_cash_change = sum(
+        (fill.price * fill.quantity - fill.fee)
+        if fill.side.value == "sell"
+        else -(fill.price * fill.quantity + fill.fee)
+        for fill in ordered_fills
+    )
+    replay_cash = float(broker.cash) - net_cash_change
+    replay_positions = {}
+    replay_marks = {}
+    equity_points = [{
+        "时间": ordered_fills[0].timestamp,
+        "权益": replay_cash,
+        "现金": replay_cash,
+        "累计已实现盈亏": 0.0,
+    }]
+    replay_realized = 0.0
+    for fill in ordered_fills:
+        key = f"{fill.asset.asset_class.value}:{fill.asset.symbol}"
+        position = replay_positions.get(key, {"quantity": 0.0, "average_price": 0.0})
+        if fill.side.value == "buy":
+            total_qty = position["quantity"] + fill.quantity
+            total_cost = position["average_price"] * position["quantity"] + fill.price * fill.quantity
+            position = {"quantity": total_qty, "average_price": total_cost / total_qty}
+            replay_cash -= fill.price * fill.quantity + fill.fee
+        else:
+            replay_realized += (fill.price - position["average_price"]) * fill.quantity - fill.fee
+            position["quantity"] -= fill.quantity
+            replay_cash += fill.price * fill.quantity - fill.fee
+        if position["quantity"] <= 1e-12:
+            replay_positions.pop(key, None)
+        else:
+            replay_positions[key] = position
+        replay_marks[key] = fill.price
+        replay_equity = replay_cash + sum(
+            item["quantity"] * replay_marks.get(pos_key, item["average_price"])
+            for pos_key, item in replay_positions.items()
+        )
+        equity_points.append({
+            "时间": fill.timestamp,
+            "权益": replay_equity,
+            "现金": replay_cash,
+            "累计已实现盈亏": replay_realized,
+        })
+    equity_frame = pd.DataFrame(equity_points)
+    equity_frame["时间"] = pd.to_datetime(equity_frame["时间"], utc=True)
+    equity_frame = equity_frame.drop_duplicates(subset=["时间"], keep="last").sort_values("时间")
+    st.line_chart(equity_frame.set_index("时间")[["权益"]], use_container_width=True)
+    daily = equity_frame.copy()
+    daily["日期"] = daily["时间"].dt.strftime("%Y-%m-%d")
+    daily_summary = daily.groupby("日期", as_index=False).agg(
+        日末权益=("权益", "last"),
+        日末现金=("现金", "last"),
+        累计已实现盈亏=("累计已实现盈亏", "last"),
+    )
+    daily_summary["当日权益变化"] = daily_summary["日末权益"].diff()
+    if not daily_summary.empty:
+        daily_summary.loc[daily_summary.index[0], "当日权益变化"] = (
+            daily_summary.loc[daily_summary.index[0], "日末权益"] - replay_cash
+        )
+    st.dataframe(daily_summary, use_container_width=True, hide_index=True)
+    st.caption("提示：当前成交记录集中在同一时段时，曲线会很短；要获得可靠的逐日权益历史，需要后续增加每次账户变更时的持久化快照。")
+else:
+    st.info("当前快照没有成交记录，暂时无法从成交事件重建权益曲线。")
+
 st.subheader("账户备份")
 st.caption("导出当前模拟账户完整 JSON 快照，包含现金、持仓、成交记录和演示运行锁；不会包含 Supabase 密钥。")
 st.download_button(
