@@ -128,22 +128,39 @@ def _state_diff_summary(remote, current):
             "cloud": f"{len(remote_orders)} 项",
             "current": f"{len(current_orders)} 项",
         })
+    if isinstance(remote, dict) and isinstance(current, dict):
+        known = {"version", "cash", "slippage_bps", "fee_rate", "realized_pnl", "demo_run_completed", "positions", "idempotency_keys", "fills", "orders"}
+        for field in sorted((set(remote) | set(current)) - known):
+            if remote.get(field) != current.get(field):
+                differences.append({
+                    "area": "其他字段", "field": field,
+                    "cloud": f"{type(remote.get(field)).__name__}（存在）" if field in remote else "缺失",
+                    "current": f"{type(current.get(field)).__name__}（存在）" if field in current else "缺失",
+                })
     return differences
+
+
+def _normalize_snapshot_for_compare(payload):
+    """Normalize supported paper snapshot versions without changing stored data."""
+    normalized = dict(payload)
+    version = normalized.get("version")
+    if version not in (1, 2, 3):
+        return None
+    # Fields introduced by later schema versions have safe empty/default values.
+    normalized.setdefault("idempotency_keys", {})
+    normalized.setdefault("orders", [])
+    normalized.setdefault("demo_run_completed", False)
+    normalized.pop("version", None)
+    return normalized
 
 
 def _states_match_ignoring_compatible_version(remote, current):
     """Compare account content while allowing supported v1-v3 schema-version drift."""
     if not isinstance(remote, dict) or not isinstance(current, dict):
         return False
-    remote_version = remote.get("version")
-    current_version = current.get("version")
-    if remote_version not in (1, 2, 3) or current_version not in (1, 2, 3):
-        return False
-    remote_content = dict(remote)
-    current_content = dict(current)
-    remote_content.pop("version", None)
-    current_content.pop("version", None)
-    return remote_content == current_content
+    remote_content = _normalize_snapshot_for_compare(remote)
+    current_content = _normalize_snapshot_for_compare(current)
+    return remote_content is not None and current_content is not None and remote_content == current_content
 
 
 def verify_account_state(broker, demo_run_completed: bool):
