@@ -30,7 +30,12 @@ from atlas.engines.volatility import VolatilityEngine
 from atlas.engines.whale import WhaleFlowEngine
 from atlas.engines.arbitrage import ArbitrageEngine
 from atlas.engines.router import SignalRouter
-from atlas.public_market import run_binance_spot_paper_cycles
+import atlas.public_market as public_market_module
+# Streamlit Cloud may retain an older public_market module after a deploy.
+# Reload the module before binding the function so per-engine diagnostics
+# from the deployed source are present in each public validation cycle.
+public_market_module = importlib.reload(public_market_module)
+run_binance_spot_paper_cycles = public_market_module.run_binance_spot_paper_cycles
 from atlas.backtest import run_sma_backtest, make_demo_prices
 import inspect
 from datetime import date, timedelta
