@@ -125,6 +125,17 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     slippage_bps=float(slippage),
                     periods_per_year=252, cash_annual_yield_pct=float(cash_yield),
                 )
+                trend_filter = trend_filter_holdout(
+                    prices, dates,
+                    fast_window=robust["selected"]["fast_window"],
+                    slow_window=robust["selected"]["slow_window"],
+                    initial_cash=float(initial_cash),
+                    holdout_fraction=holdout_pct / 100.0,
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=float(fee_pct) / 100.0,
+                    slippage_bps=float(slippage),
+                    periods_per_year=252,
+                )
                 payload["results"][symbol] = {
                     "source": raw.attrs.get("source", "数据源未标注"),
                     "first_date": dates[0], "last_date": dates[-1], "bars": len(prices),
@@ -132,6 +143,7 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     "benchmark_diagnostics": diagnostics,
                     "cost_sensitivity": stress,
                     "trade_execution_audit": audit,
+                    "trend_filter_research": trend_filter,
                 }
         st.session_state["benchmark_diagnostics_payload"] = payload
     except Exception as exc:
@@ -180,6 +192,29 @@ if payload:
         file_name="atlas_benchmark_regime_diagnostics.json", mime="application/json",
         use_container_width=True,
     )
+
+    st.subheader("趋势过滤研究：原始 SMA 对照（独立留出集）")
+    for symbol, item in payload["results"].items():
+        research = item["trend_filter_research"]
+        st.markdown(f"**{symbol} · 训练段选择的趋势过滤窗口：{research['selected_filter_window'] if research['selected_filter_window'] is not None else '不启用过滤'}**")
+        comparison = []
+        for name, row in research["holdout_comparison"].items():
+            comparison.append({
+                "模型": "原始 SMA" if name == "original_sma" else "趋势过滤 SMA",
+                "过滤窗口": row["trend_filter_window"] if row["trend_filter_window"] is not None else "无",
+                "留出收益%": round(row["strategy_return_pct"], 2),
+                "现金基准%": round(row["cash_return_pct"], 2),
+                "买入持有%": round(row["buy_hold_return_pct"], 2),
+                "超额现金百分点": round(row["excess_vs_cash_pct"], 2),
+                "超额买入持有百分点": round(row["excess_vs_buy_hold_pct"], 2),
+                "最大回撤%": round(row["max_drawdown_pct"], 2),
+                "交易笔数": row["round_trips"],
+                "费用+滑点": round(row["cost_drag_pct_initial_cash"], 2),
+            })
+        st.dataframe(pd.DataFrame(comparison), use_container_width=True, hide_index=True)
+        st.caption(f"交易笔数变化：{research['trade_frequency_change']['original_round_trips']} → {research['trade_frequency_change']['filtered_round_trips']}；训练段只用来选择过滤窗口。")
+        with st.expander(f"{symbol} · 趋势过滤训练段评分"):
+            st.dataframe(pd.DataFrame(research["selection_scores"]), use_container_width=True, hide_index=True)
 
     st.subheader("逐笔交易与信号时点审计（留出集）")
     for symbol, item in payload["results"].items():
