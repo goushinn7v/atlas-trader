@@ -252,3 +252,75 @@ def test_public_polling_exposes_non_annualized_rolling_volatility():
     final = coordinator.quotes[-1]
     assert final.metadata["realized_volatility"] > 0
     assert final.metadata["realized_volatility_semantics"].startswith("sample_stddev")
+
+def test_websocket_depth_trade_event_uses_top_five_depth_and_public_trade():
+    from atlas.public_websocket import build_binance_depth_trade_event
+
+    event = build_binance_depth_trade_event(
+        "BTCUSDT", 1,
+        {
+            "e": "depthUpdate", "s": "BTCUSDT", "E": 1735689600000,
+            "b": [["60000", "3"], ["59999", "2"]],
+            "a": [["60001", "1"], ["60002", "1"]],
+        },
+        {"e": "trade", "s": "BTCUSDT", "T": 1735689600001, "p": "60000.5", "t": 42},
+    )
+
+    assert event.sequence == 1
+    assert event.quote.source == "binance_spot_public_websocket_depth5_trade"
+    assert event.quote.bid == 60000
+    assert event.quote.ask == 60001
+    assert event.quote.last == 60000.5
+    assert event.quote.metadata["depth_levels"] == 2
+    assert event.quote.metadata["orderbook_imbalance"] == pytest.approx(3 / 7)
+    assert event.quote.metadata["depth_semantics"] == "partial_depth5_snapshot_not_full_order_book"
+    assert event.quote.metadata["trade_id"] == 42
+
+
+def test_websocket_collector_pairs_new_depth_and_trade_updates_and_closes():
+    import json
+    from atlas.public_websocket import collect_binance_spot_websocket_events
+
+    messages = [
+        {"data": {"e": "depthUpdate", "s": "BTCUSDT", "E": 1735689600000,
+                  "b": [["60000", "3"]], "a": [["60001", "1"]]}},
+        {"data": {"e": "trade", "s": "BTCUSDT", "T": 1735689600001, "p": "60000.5", "t": 1}},
+        {"data": {"e": "depthUpdate", "s": "BTCUSDT", "E": 1735689601000,
+                  "b": [["60000", "4"]], "a": [["60001", "1"]]}},
+        {"data": {"e": "trade", "s": "BTCUSDT", "T": 1735689601001, "p": "60000.7", "t": 2}},
+    ]
+
+    class FakeConnection:
+        def __init__(self):
+            self.closed = False
+
+        def recv(self):
+            return json.dumps(messages.pop(0))
+
+        def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+    def factory(url, timeout, enable_multithread):
+        assert "btcusdt@depth5@100ms" in url
+        assert "btcusdt@trade" in url
+        assert timeout > 0
+        return connection
+
+    events = collect_binance_spot_websocket_events(
+        "BTCUSDT", count=2, websocket_factory=factory
+    )
+    assert [event.sequence for event in events] == [1, 2]
+    assert [event.quote.last for event in events] == [60000.5, 60000.7]
+    assert connection.closed
+
+
+def test_websocket_event_rejects_mismatched_symbol_and_crossed_book():
+    from atlas.public_websocket import build_binance_depth_trade_event
+
+    depth = {"e": "depthUpdate", "s": "ETHUSDT", "E": 1735689600000,
+             "b": [["60002", "1"]], "a": [["60001", "1"]]}
+    trade = {"e": "trade", "s": "BTCUSDT", "T": 1735689600001, "p": "60001.5"}
+    with pytest.raises(ValueError, match="mismatched"):
+        build_binance_depth_trade_event("BTCUSDT", 1, depth, trade)
+
