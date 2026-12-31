@@ -181,6 +181,7 @@ if broker.fills:
         for fill in ordered_fills
     )
     replay_cash = float(broker.cash) - net_cash_change
+    replay_starting_cash = replay_cash
     replay_positions = {}
     replay_marks = {}
     equity_points = [{
@@ -231,7 +232,7 @@ if broker.fills:
     daily_summary["当日权益变化"] = daily_summary["日末权益"].diff()
     if not daily_summary.empty:
         daily_summary.loc[daily_summary.index[0], "当日权益变化"] = (
-            daily_summary.loc[daily_summary.index[0], "日末权益"] - replay_cash
+            daily_summary.loc[daily_summary.index[0], "日末权益"] - replay_starting_cash
         )
     st.dataframe(daily_summary, use_container_width=True, hide_index=True)
     st.caption("提示：当前成交记录集中在同一时段时，曲线会很短；要获得可靠的逐日权益历史，需要后续增加每次账户变更时的持久化快照。")
