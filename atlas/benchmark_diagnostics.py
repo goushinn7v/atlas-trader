@@ -46,6 +46,7 @@ def benchmark_regime_diagnostics(
         fast_window=fast_window, slow_window=slow_window,
         fee_rate=fee_rate, slippage_bps=slippage_bps,
         periods_per_year=periods_per_year, force_close_at_end=True,
+        cash_annual_yield_pct=cash_annual_yield_pct,
     )
 
     slip = slippage_bps / 10000.0

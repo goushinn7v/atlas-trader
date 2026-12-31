@@ -120,7 +120,7 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     initial_cash=float(initial_cash),
                     fee_rate=float(fee_pct) / 100.0,
                     slippage_bps=float(slippage),
-                    periods_per_year=252,
+                    periods_per_year=252, cash_annual_yield_pct=float(cash_yield),
                 )
                 payload["results"][symbol] = {
                     "source": raw.attrs.get("source", "数据源未标注"),

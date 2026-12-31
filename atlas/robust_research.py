@@ -75,6 +75,7 @@ def robust_sma_holdout(
                 initial_cash=initial_cash, fast_window=fast, slow_window=slow,
                 fee_rate=fee_rate, slippage_bps=slippage_bps,
                 periods_per_year=periods_per_year, force_close_at_end=True,
+                cash_annual_yield_pct=cash_annual_yield_pct,
             )
             for start, end in blocks
         ]

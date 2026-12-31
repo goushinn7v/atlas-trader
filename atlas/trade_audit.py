@@ -16,6 +16,7 @@ def audit_sma_execution(
     fee_rate: float = 0.001,
     slippage_bps: float = 5.0,
     periods_per_year: int = 252,
+    cash_annual_yield_pct: float = 0.0,
 ) -> dict:
     """Re-run a fixed SMA rule and expose every completed round trip.
 
@@ -39,6 +40,7 @@ def audit_sma_execution(
         slow_window=slow_window, fee_rate=fee_rate,
         slippage_bps=slippage_bps, periods_per_year=periods_per_year,
         force_close_at_end=True,
+        cash_annual_yield_pct=cash_annual_yield_pct,
     )
     index = {label: i for i, label in enumerate(labels)}
     expected = []
@@ -105,6 +107,7 @@ def audit_sma_execution(
         "execution_model": {
             "signal_rule": "bar i 的信号仅使用 i 之前已完成的收盘价；成交按 bar i 收盘价加/减滑点。",
             "force_close_at_end": True,
+            "cash_annual_yield_pct": cash_annual_yield_pct,
             "fee_rate_pct_one_way": fee_rate * 100,
             "slippage_bps_one_way": slippage_bps,
         },
