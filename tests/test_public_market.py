@@ -161,3 +161,39 @@ def test_public_paper_cycle_exposes_per_engine_and_consensus_diagnostics():
     assert diagnostic["consensus_signal_count"] == 1
     assert diagnostic["consensus_engines"] == ["order_flow"]
     assert diagnostic["engines"][0]["status"] == "signal"
+
+
+
+def test_public_polling_exposes_explicit_multi_horizon_returns():
+    prices = iter([60000.0, 60010.0, 60020.0, 60030.0, 60040.0, 60200.0])
+
+    def trending_get(url, params, headers, timeout):
+        symbol = params["symbol"]
+        if url.endswith("/bookTicker"):
+            return FakeResponse({
+                "symbol": symbol, "bidPrice": "60000.0", "bidQty": "1",
+                "askPrice": "60001.0", "askQty": "1",
+            })
+        return FakeResponse({"symbol": symbol, "price": str(next(prices))})
+
+    from atlas.public_market import run_binance_spot_paper_cycles
+
+    class CaptureCoordinator:
+        def __init__(self):
+            self.quotes = []
+
+        def run_events(self, cycle_id, events):
+            self.quotes.append(events[0].quote)
+            return {"signals_count": 0, "status": "healthy"}
+
+        def monitor(self):
+            return {"cycles_completed": len(self.quotes)}
+
+    coordinator = CaptureCoordinator()
+    run_binance_spot_paper_cycles(
+        coordinator, count=6, interval_seconds=0.5,
+        http_get=trending_get, sleep=lambda _seconds: None,
+    )
+    final = coordinator.quotes[-1]
+    assert final.metadata["return_lookbacks"]["poll_1"] == pytest.approx(160 / 60040)
+    assert final.metadata["return_lookbacks"]["poll_5"] == pytest.approx(200 / 60000)
