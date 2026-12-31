@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import inspect
+import importlib
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -18,7 +19,7 @@ from atlas.market_data import fetch_historical_daily
 from atlas.robust_research import robust_sma_holdout
 from atlas.cost_sensitivity import fixed_parameter_cost_sensitivity
 from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
-from atlas.trade_audit import audit_sma_execution
+from atlas import trade_audit as trade_audit_module
 from atlas.backtest import run_sma_backtest
 
 
@@ -113,7 +114,9 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     periods_per_year=252,
                 )
                 split = int(len(prices) * (1 - holdout_pct / 100.0))
-                audit = audit_sma_execution(
+                # Streamlit may retain imported modules across reruns; refresh this module from the checked-out app source.
+                trade_audit_module = importlib.reload(trade_audit_module)
+                audit = trade_audit_module.audit_sma_execution(
                     prices[split:], dates[split:],
                     fast_window=robust["selected"]["fast_window"],
                     slow_window=robust["selected"]["slow_window"],
