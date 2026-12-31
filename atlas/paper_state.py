@@ -76,6 +76,61 @@ def _remote_load():
 
 
 
+def _state_diff_summary(remote, current):
+    """Return bounded, non-secret field-level diagnostics for a read-only snapshot diff."""
+    differences = []
+    for field in ("version", "cash", "slippage_bps", "fee_rate", "realized_pnl", "demo_run_completed"):
+        if (remote or {}).get(field) != (current or {}).get(field):
+            differences.append({
+                "area": "账户参数",
+                "field": field,
+                "cloud": str((remote or {}).get(field))[:100],
+                "current": str((current or {}).get(field))[:100],
+            })
+
+    for field, area in (("positions", "持仓"), ("idempotency_keys", "幂等记录")):
+        left, right = (remote or {}).get(field, {}), (current or {}).get(field, {})
+        if left != right:
+            differences.append({
+                "area": area,
+                "field": "内容或键值不同",
+                "cloud": f"{len(left)} 项",
+                "current": f"{len(right)} 项",
+            })
+
+    def keyed(items, key):
+        return {str(item.get(key)): item for item in (items or [])}
+    remote_fills = keyed((remote or {}).get("fills", []), "order_id")
+    current_fills = keyed((current or {}).get("fills", []), "order_id")
+    if remote_fills.keys() != current_fills.keys():
+        differences.append({
+            "area": "成交",
+            "field": "成交编号集合",
+            "cloud": f"{len(remote_fills)} 笔",
+            "current": f"{len(current_fills)} 笔",
+        })
+    else:
+        changed = sum(remote_fills[k] != current_fills[k] for k in remote_fills)
+        if changed:
+            differences.append({
+                "area": "成交",
+                "field": "成交字段不同",
+                "cloud": f"{changed} 笔存在差异",
+                "current": "按成交编号逐笔比较",
+            })
+
+    remote_orders = (remote or {}).get("orders", [])
+    current_orders = (current or {}).get("orders", [])
+    if remote_orders != current_orders:
+        differences.append({
+            "area": "订单账本",
+            "field": "订单状态或审计事件不同",
+            "cloud": f"{len(remote_orders)} 项",
+            "current": f"{len(current_orders)} 项",
+        })
+    return differences
+
+
 def verify_account_state(broker, demo_run_completed: bool):
     """Read-only comparison of the live paper account with its Supabase snapshot."""
     url, key = _supabase_config()
@@ -108,6 +163,7 @@ def verify_account_state(broker, demo_run_completed: bool):
         "updated_at": rows[0].get("updated_at"),
         "remote_positions": len((remote or {}).get("positions", {})),
         "remote_fills": len((remote or {}).get("fills", [])),
+        "differences": _state_diff_summary(remote, current),
     }
 
 
