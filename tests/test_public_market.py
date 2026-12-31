@@ -118,7 +118,7 @@ def test_ten_live_poll_events_are_forwarded_one_by_one_to_paper_coordinator():
     assert len(coordinator.events) == 10
     assert result["monitor"]["market_data_quality"]["accepted_count"] == 10
     assert result["sequence_semantics"].startswith("local polling counter")
-    assert result["signal_input_coverage"]["realized_volatility"] == "not supplied by this adapter"
+    assert "five one-poll returns" in result["signal_input_coverage"]["realized_volatility"]
     assert result["signal_input_coverage"]["large_flow_event"] == "not supplied by this adapter"
     assert "return_lookback" not in coordinator.events[0][1].quote.metadata
     assert coordinator.events[1][1].quote.metadata["return_lookback"] == pytest.approx(0.0)
