@@ -143,6 +143,11 @@ if _persist["durable"]:
                     f"云端更新时间：{check['updated_at'] or '数据库未提供'} · "
                     f"持仓：{check['remote_positions']} 项 · 成交：{check['remote_fills']} 笔"
                 )
+                if check.get("schema_version_differs"):
+                    st.info(
+                        f"账户内容一致；仅存档格式版本不同（云端 v{check['remote_version']} / "
+                        f"当前 v{check['current_version']}）。旧版本受兼容支持，无需重置账户。"
+                    )
             else:
                 st.warning("云端存档与当前页面账户存在差异。此次检查只读，未修改任何数据。")
                 st.caption(
