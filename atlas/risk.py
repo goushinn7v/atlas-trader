@@ -60,15 +60,28 @@ class RiskManager:
                 })
         return breaches
 
+    def update_portfolio_state(self, portfolio: Portfolio, today: date | None = None) -> dict:
+        """Update mark-to-market circuit breakers without requiring an order."""
+        self._refresh_session(portfolio, today)
+        start_equity = self._session_start_equity if self._session_start_equity is not None else portfolio.equity
+        daily_loss = max(0.0, start_equity - portfolio.equity)
+        if self.config.max_daily_loss_pct > 0 and daily_loss >= start_equity * self.config.max_daily_loss_pct:
+            self._circuit_breaker_tripped = True
+        peak = self._peak_equity or portfolio.equity
+        drawdown = (peak - portfolio.equity) / peak if peak > 0 else 0.0
+        if self.config.max_drawdown_pct > 0 and drawdown >= self.config.max_drawdown_pct:
+            self._max_drawdown_tripped = True
+        return {"peak_equity": peak, "drawdown_pct": drawdown}
+
     def risk_snapshot(self, portfolio: Portfolio) -> dict:
-        self._peak_equity = max(self._peak_equity or portfolio.equity, portfolio.equity)
-        drawdown = ((self._peak_equity - portfolio.equity) / self._peak_equity) if self._peak_equity > 0 else 0.0
+        state = self.update_portfolio_state(portfolio)
+        drawdown = state["drawdown_pct"]
         gross = sum(abs(p.quantity * p.market_price) for p in portfolio.positions)
         return {
             "equity": portfolio.equity,
             "gross_exposure": gross,
             "gross_exposure_pct": gross / portfolio.equity if portfolio.equity > 0 else 0.0,
-            "peak_equity": self._peak_equity,
+            "peak_equity": state["peak_equity"],
             "drawdown_pct": drawdown,
             "max_drawdown_pct": self.config.max_drawdown_pct,
             "max_drawdown_tripped": self._max_drawdown_tripped,
@@ -84,16 +97,7 @@ class RiskManager:
             self._circuit_breaker_tripped = False
 
     def approve(self, order: OrderRequest, portfolio: Portfolio, today: date | None = None) -> tuple[bool, str]:
-        self._refresh_session(portfolio, today)
-        start_equity = self._session_start_equity if self._session_start_equity is not None else portfolio.equity
-        daily_loss = max(0.0, start_equity - portfolio.equity)
-        loss_limit = max(0.0, start_equity * self.config.max_daily_loss_pct)
-        if loss_limit > 0 and daily_loss >= loss_limit:
-            self._circuit_breaker_tripped = True
-        peak = self._peak_equity or portfolio.equity
-        drawdown = (peak - portfolio.equity) / peak if peak > 0 else 0.0
-        if self.config.max_drawdown_pct > 0 and drawdown >= self.config.max_drawdown_pct:
-            self._max_drawdown_tripped = True
+        self.update_portfolio_state(portfolio, today)
         # Permit sells to reduce risk, but block new buys after the circuit breaker trips.
         if order.side.value == "buy" and self._max_drawdown_tripped:
             return False, "Maximum drawdown circuit breaker is active; new buys are blocked."
@@ -126,7 +130,8 @@ class RiskManager:
                 p.quantity * p.market_price for p in portfolio.positions
                 if p.asset.asset_class == order.asset.asset_class and p.asset.symbol == order.asset.symbol
             )
-            if current_symbol_value + notional > portfolio.equity * self.config.max_position_pct:
+            # Allow tiny floating-point rounding noise at an exact allocation cap.
+            if current_symbol_value + notional > portfolio.equity * self.config.max_position_pct + 1e-9:
                 return False, "Trade would exceed max_position_pct for this asset."
         if order.side.value == "buy" and notional > portfolio.cash:
             return False, "Insufficient paper cash."

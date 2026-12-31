@@ -12,7 +12,9 @@ from atlas.paper_broker import PaperBroker
 from atlas.orders import PaperOrderManager
 from atlas.demo import run_demo
 from atlas.risk import RiskManager, RiskConfig
+from atlas.models import AssetClass
 from atlas.backtest import run_sma_backtest, make_demo_prices
+from atlas.risk_backtest import run_risk_managed_sma_backtest
 import inspect
 from datetime import date, timedelta
 import importlib
@@ -125,6 +127,8 @@ if (
 
 if "backtest_result" not in st.session_state:
     st.session_state.backtest_result = None
+if "risk_backtest_result" not in st.session_state:
+    st.session_state.risk_backtest_result = None
 
 broker = st.session_state.broker
 # Attach durable persistence to every order transition, including restored managers.
@@ -568,6 +572,60 @@ if st.session_state.backtest_result is not None:
         file_name="atlas_backtest_equity.csv", mime="text/csv", use_container_width=True)
 
 if st.session_state.get("backtest_prices") is not None:
+    st.divider()
+    st.header("账户风控约束回测 · PAPER ONLY")
+    st.caption("使用当前模拟风控配置重新运行独立历史回测；不会读取、修改或写入模拟账户持仓、现金和成交记录。止损阈值只产生提醒，不自动平仓。")
+    if st.button("运行账户风控约束回测", use_container_width=True, key="run_risk_managed_backtest"):
+        try:
+            active = st.session_state.risk_manager.config
+            risk_config_copy = RiskConfig(**{
+                name: getattr(active, name)
+                for name in inspect.signature(RiskConfig).parameters
+                if hasattr(active, name)
+            })
+            st.session_state.risk_backtest_result = run_risk_managed_sma_backtest(
+                st.session_state.backtest_prices,
+                st.session_state.backtest_dates,
+                initial_cash=st.session_state.backtest_research_params["initial_cash"],
+                fast_window=int(st.session_state.get("bt_fast", 5)),
+                slow_window=int(st.session_state.get("bt_slow", 20)),
+                risk_config=risk_config_copy,
+                fee_rate=st.session_state.backtest_research_params["fee_rate"],
+                slippage_bps=st.session_state.backtest_research_params["slippage_bps"],
+                asset_class=AssetClass.CRYPTO if str(st.session_state.get("bt_data_mode", "")).startswith("免费历史行情：加密货币") else AssetClass.STOCK,
+                symbol=str(st.session_state.get("bt_symbol", "BACKTEST")).upper(),
+            )
+        except Exception as exc:
+            st.error(f"风控约束回测未能运行：{exc}")
+    risk_bt = st.session_state.get("risk_backtest_result")
+    if risk_bt:
+        rc = st.columns(3)
+        rc[0].metric("风控回测收益率", f"{risk_bt['total_return_pct']:.2f}%")
+        rc[1].metric("最大回撤", f"{risk_bt['max_drawdown_pct']:.2f}%")
+        rc[2].metric("最终权益", f"{risk_bt['final_equity']:,.2f}")
+        rc = st.columns(3)
+        rc[0].metric("模拟成交笔数", str(len(risk_bt["trades"])))
+        rc[1].metric("风控拒单数", str(len(risk_bt["rejected_orders"])))
+        rc[2].metric("止损提醒数", str(len(risk_bt["stop_loss_alerts"])))
+        st.metric("最大回撤熔断", "已触发" if risk_bt["max_drawdown_tripped"] else "未触发")
+        st.line_chart(pd.DataFrame(risk_bt["equity_curve"]).set_index("date")[["equity"]], use_container_width=True)
+        if risk_bt["rejected_orders"]:
+            st.subheader("风控拒单明细")
+            st.dataframe(pd.DataFrame(risk_bt["rejected_orders"]), use_container_width=True, hide_index=True)
+        if risk_bt["stop_loss_alerts"]:
+            st.subheader("止损提醒（不自动平仓）")
+            st.dataframe(pd.DataFrame(risk_bt["stop_loss_alerts"]), use_container_width=True, hide_index=True)
+        if risk_bt["trades"]:
+            st.subheader("风控回测成交明细")
+            st.dataframe(pd.DataFrame(risk_bt["trades"]), use_container_width=True, hide_index=True)
+        st.download_button(
+            "下载风控回测 JSON",
+            data=__import__("json").dumps(risk_bt, ensure_ascii=False, indent=2),
+            file_name="atlas_risk_managed_backtest.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
     st.divider()
     st.header("样本外验证与成本敏感性 · PAPER RESEARCH")
     st.caption("滚动窗口内只用训练段选择均线参数，再在后续测试段独立评估；手续费敏感性固定策略参数，仅改变单边手续费。")
