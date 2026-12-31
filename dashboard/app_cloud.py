@@ -246,6 +246,31 @@ if pos_rows:
 else:
     st.info("暂无持仓。点击“运行一轮六引擎分析”开始模拟。")
 
+# Always show the complete persisted paper-fill ledger, not only the latest cycle.
+st.subheader("全部模拟成交记录（只读）")
+st.caption("以下记录来自当前模拟账户快照；仅展示，不会修改或补造成交。")
+all_fills = list(broker.fills)
+if all_fills:
+    fill_rows = [{
+        "成交时间": f.timestamp.isoformat(),
+        "订单编号": f.order_id,
+        "资产": f.asset.symbol,
+        "市场": f.asset.asset_class.value,
+        "方向": f.side.value,
+        "数量": f.quantity,
+        "成交价格": f.price,
+        "手续费": f.fee,
+        "模式": f.mode,
+    } for f in all_fills]
+    st.dataframe(
+        pd.DataFrame(fill_rows).sort_values("成交时间", ascending=False),
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.metric("累计模拟成交笔数", len(all_fills))
+else:
+    st.info("当前模拟账户没有成交记录。")
+
 st.divider()
 st.header("策略回测 · PAPER RESEARCH")
 st.caption("可选择免费公开历史日线（美股 Stooq / 加密货币 Binance），也可使用合成演示数据或上传 CSV。仅读取公开行情，不需要账户或 API 密钥。")
