@@ -239,6 +239,47 @@ if broker.fills:
 else:
     st.info("当前快照没有成交记录，暂时无法从成交事件重建权益曲线。")
 
+st.subheader("每日已实现盈亏（按成交记录重建）")
+st.caption("仅根据已保存的模拟成交逐笔重建卖出已实现盈亏；不把未实现盈亏或合成行情冒充历史收益。")
+if broker.fills:
+    _avg_cost = {}
+    _daily_realized = {}
+    _fills_sorted = sorted(broker.fills, key=lambda item: item.timestamp)
+    for _fill in _fills_sorted:
+        _asset_key = f"{_fill.asset.asset_class.value}:{_fill.asset.symbol}"
+        _side = _fill.side.value
+        _day = _fill.timestamp.date().isoformat()
+        if _side == "buy":
+            _old_qty, _old_cost = _avg_cost.get(_asset_key, (0.0, 0.0))
+            _new_qty = _old_qty + _fill.quantity
+            _avg_cost[_asset_key] = (
+                _new_qty,
+                (_old_cost + _fill.price * _fill.quantity) / _new_qty,
+            )
+        elif _side == "sell":
+            _old_qty, _old_average = _avg_cost.get(_asset_key, (0.0, 0.0))
+            _realized = (_fill.price - _old_average) * _fill.quantity - _fill.fee
+            _daily_realized[_day] = _daily_realized.get(_day, 0.0) + _realized
+            _avg_cost[_asset_key] = (max(0.0, _old_qty - _fill.quantity), _old_average)
+    if _daily_realized:
+        _daily_frame = pd.DataFrame(
+            [{"日期": day, "当日已实现盈亏": value} for day, value in sorted(_daily_realized.items())]
+        ).set_index("日期")
+        _daily_frame["累计已实现盈亏"] = _daily_frame["当日已实现盈亏"].cumsum()
+        st.dataframe(_daily_frame, use_container_width=True)
+        st.line_chart(_daily_frame[["累计已实现盈亏"]])
+    else:
+        st.info("当前成交记录没有卖出成交，尚无可从成交中重建的已实现盈亏。")
+else:
+    st.info("暂无成交记录，暂时无法计算每日已实现盈亏。")
+
+st.subheader("历史账户权益曲线")
+st.info(
+    "当前存档仅保留账户现状和成交明细，没有按时间保存的历史权益快照。"
+    "因此暂不绘制历史权益曲线，避免用推算值冒充真实账户历史。"
+    "后续需新增带时间戳的权益快照记录，再绘制可信曲线。"
+)
+
 st.subheader("账户备份")
 st.caption("导出当前模拟账户完整 JSON 快照，包含现金、持仓、成交记录和演示运行锁；不会包含 Supabase 密钥。")
 st.download_button(
