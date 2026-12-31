@@ -246,3 +246,31 @@ def test_legacy_v2_snapshot_still_detects_real_cash_difference():
         "idempotency_keys": {}, "orders": [], "demo_run_completed": False,
     }
     assert _states_match_ignoring_compatible_version(remote_v2, current_v3) is False
+
+
+def test_equity_history_persists_and_records_only_account_changes(tmp_path, monkeypatch):
+    from atlas.models import Asset, AssetClass, Side, OrderRequest
+    from atlas.paper_state import _record_equity_snapshot
+
+    monkeypatch.setattr("atlas.paper_state.STATE_PATH", tmp_path / "equity-history.json")
+    monkeypatch.setattr("atlas.paper_state._supabase_config", lambda: ("", ""))
+    broker = PaperBroker(starting_cash=10000, slippage_bps=0, fee_rate=0)
+
+    save_state(broker, False)
+    assert len(broker._equity_history) == 1
+    save_state(broker, False)
+    assert len(broker._equity_history) == 1
+
+    request = OrderRequest(
+        asset=Asset(symbol="EQUITY", asset_class=AssetClass.STOCK, venue="paper"),
+        side=Side.BUY, quantity=2, reference_price=100,
+        signal_engine="test", confidence=0.9,
+    )
+    broker.execute(request)
+    save_state(broker, False)
+    assert len(broker._equity_history) == 2
+    assert broker._equity_history[-1]["cash"] == 9800
+    assert broker._equity_history[-1]["equity"] == 10000
+
+    restored, _ = load_state(lambda **kw: PaperBroker(**kw))
+    assert restored._equity_history == broker._equity_history
