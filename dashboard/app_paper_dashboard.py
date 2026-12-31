@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from atlas.paper_broker import PaperBroker
-from atlas.market_feed import MarketDataHub
+from atlas.market_feed import MarketDataHub, daily_bar_quality
 from atlas.models import AssetClass
 from atlas import paper_state
 
@@ -44,6 +44,11 @@ except Exception as exc:
 
 portfolio = broker.portfolio()
 st.info(snapshot_note)
+storage = paper_state.storage_status()
+if storage["durable"]:
+    st.success(f"账户存储：检测到 {storage['backend']} 配置；此页面只读，未执行写入自检。")
+else:
+    st.warning("账户存储：尚未配置持久化数据库。" + storage["message"])
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("模拟账户权益", f"{portfolio.equity:,.2f}")
 c2.metric("可用现金", f"{portfolio.cash:,.2f}")
@@ -85,7 +90,7 @@ module_names = [
     "统一行情标准化", "纸面执行协调器",
 ]
 module_rows = [{"模块": name, "代码状态": "已纳入项目",
-                "运行状态": "待运行时实例确认"} for name in module_names]
+                "本页运行状态": "未实例化（本页为只读仪表盘）"} for name in module_names]
 st.dataframe(pd.DataFrame(module_rows), use_container_width=True, hide_index=True)
 hub = MarketDataHub()
 coverage = [{
@@ -104,11 +109,28 @@ start = end - timedelta(days=365)
 if st.button("读取近一年公开历史基准", use_container_width=True):
     try:
         bars = hub.fetch_daily(asset_class, symbol, start, end)
-        frame = pd.DataFrame([{"日期": b.timestamp, "指数（起点=100）": b.close}
-                              for b in bars])
-        frame["指数（起点=100）"] = frame["指数（起点=100）"] / frame["指数（起点=100）"].iloc[0] * 100
-        st.line_chart(frame.set_index("日期")["指数（起点=100）"])
+        quality = daily_bar_quality(bars, asset_class)
+        frame = pd.DataFrame([{"日期": b.timestamp, "收盘价": b.close}
+                              for b in bars]).set_index("日期")
+        if asset_class == AssetClass.CRYPTO and not frame.empty:
+            # Reindex to calendar days so missing Binance candles remain visible gaps.
+            calendar = pd.date_range(frame.index.min(), frame.index.max(), freq="D", tz="UTC")
+            frame = frame.reindex(calendar)
+        frame["指数（起点=100）"] = frame["收盘价"] / frame["收盘价"].dropna().iloc[0] * 100
+        st.line_chart(frame["指数（起点=100）"])
         st.caption(f"数据源：{bars[-1].source} · {len(bars)} 根日线 · 区间：{start} 至 {end}")
+        if quality["duplicate_dates"] or quality["out_of_order"]:
+            st.error("行情质量检查未通过：存在重复日期或日期乱序；请勿将此曲线用于策略判断。")
+        elif quality["missing_calendar_dates"]:
+            st.warning(f"行情存在 {len(quality['missing_calendar_dates'])} 个缺失自然日。图表保留空档，不插值、不伪造价格。")
+            st.dataframe(pd.DataFrame({"缺失日期": quality["missing_calendar_dates"]}),
+                         use_container_width=True, hide_index=True)
+        else:
+            st.success("行情日期连续性检查通过（股票按交易日判断；加密货币按自然日判断）。")
+        if hub.last_provider_errors:
+            st.caption("此前置数据源失败记录：" + "；".join(
+                f"{item['provider']}: {item['error']}" for item in hub.last_provider_errors
+            ))
     except Exception as exc:
         st.error(f"公开历史基准读取失败：{type(exc).__name__}: {exc}")
 
