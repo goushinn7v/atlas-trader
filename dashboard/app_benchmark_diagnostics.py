@@ -22,6 +22,7 @@ from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
 from atlas import trade_audit as trade_audit_module
 from atlas import trend_filter_research as trend_filter_module
 from atlas import backtest as backtest_module
+from atlas import trade_loss_attribution as trade_loss_module
 
 
 def runtime_build_info():
@@ -141,6 +142,8 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     slippage_bps=float(slippage),
                     periods_per_year=252,
                 )
+                trade_loss_module = importlib.reload(trade_loss_module)
+                loss_attribution = trade_loss_module.trade_loss_attribution(prices[split:], dates[split:], audit["trades"], trend_window=50)
                 payload["results"][symbol] = {
                     "source": raw.attrs.get("source", "数据源未标注"),
                     "first_date": dates[0], "last_date": dates[-1], "bars": len(prices),
@@ -148,6 +151,7 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     "benchmark_diagnostics": diagnostics,
                     "cost_sensitivity": stress,
                     "trade_execution_audit": audit,
+                    "trade_loss_attribution": loss_attribution,
                     "trend_filter_research": trend_filter,
                 }
         st.session_state["benchmark_diagnostics_payload"] = payload
@@ -220,6 +224,17 @@ if payload:
         st.caption(f"交易笔数变化：{research['trade_frequency_change']['original_round_trips']} → {research['trade_frequency_change']['filtered_round_trips']}；训练段只用来选择过滤窗口。")
         with st.expander(f"{symbol} · 趋势过滤训练段评分"):
             st.dataframe(pd.DataFrame(research["selection_scores"]), use_container_width=True, hide_index=True)
+
+    st.subheader("交易损耗归因：持仓周期与入场市场阶段")
+    st.caption("短线定义为持仓 1–5 根日线；入场阶段仅使用入场日之前的已完成收盘价。逐笔滑点按成交价与收盘价差估算。")
+    for symbol, item in payload["results"].items():
+        attribution = item["trade_loss_attribution"]
+        st.markdown("**" + symbol + " · 按持仓周期汇总**")
+        st.dataframe(pd.DataFrame.from_dict(attribution["by_holding_duration"], orient="index").rename_axis("持仓周期").reset_index(), use_container_width=True, hide_index=True)
+        st.markdown("**" + symbol + " · 按入场市场阶段汇总**")
+        st.dataframe(pd.DataFrame.from_dict(attribution["by_entry_regime"], orient="index").rename_axis("入场阶段").reset_index(), use_container_width=True, hide_index=True)
+        with st.expander(symbol + " · 逐笔损耗归因"):
+            st.dataframe(pd.DataFrame(attribution["trades"]), use_container_width=True, hide_index=True)
 
     st.subheader("逐笔交易与信号时点审计（留出集）")
     for symbol, item in payload["results"].items():
