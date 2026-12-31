@@ -160,4 +160,4 @@ def test_quality_gate_rejects_sequence_gap_before_order_processing():
         coordinator.run_events("sequence-gap-cycle", [gap], now=now)
 
     assert len(manager.list_orders()) <= 1
-    assert broker.reconcile()["matches"] is True
+    assert manager.reconcile()["matches"] is True
