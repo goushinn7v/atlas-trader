@@ -3,6 +3,9 @@ import sys
 from pathlib import Path
 from datetime import date, timedelta
 import json
+import os
+import subprocess
+import inspect
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -16,10 +19,35 @@ from atlas.robust_research import robust_sma_holdout
 from atlas.cost_sensitivity import fixed_parameter_cost_sensitivity
 from atlas.benchmark_diagnostics import benchmark_regime_diagnostics
 from atlas.trade_audit import audit_sma_execution
+from atlas.backtest import run_sma_backtest
+
+
+def runtime_build_info():
+    """Identify the code revision actually running in this Streamlit process."""
+    commit = os.environ.get("GIT_COMMIT_HASH") or os.environ.get("COMMIT_SHA") or os.environ.get("SOURCE_VERSION")
+    if not commit:
+        try:
+            commit = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, stderr=subprocess.DEVNULL,
+                text=True, timeout=3,
+            ).strip()
+        except Exception:
+            commit = "unavailable"
+    source = inspect.getsource(run_sma_backtest)
+    fix_marker = "not (force_close_at_end and i == len(px) - 1)"
+    return {
+        "git_commit_sha": commit,
+        "final_bar_entry_guard_present": fix_marker in source,
+        "runtime_fingerprint_status": "verified" if commit != "unavailable" else "commit_unavailable",
+    }
+
+
+BUILD_INFO = runtime_build_info()
 
 st.set_page_config(page_title="Atlas Trader · Benchmark Diagnostics", page_icon="📈", layout="wide")
 st.title("Atlas Trader · 基准与市场阶段诊断")
 st.caption("PAPER ONLY · 公开历史日线 · 不连接券商、不提交订单、不读取或修改模拟账户")
+st.info(f"运行版本：{BUILD_INFO['git_commit_sha']} · 期末禁止新开仓修复标记：{'存在' if BUILD_INFO['final_bar_entry_guard_present'] else '缺失'}")
 st.warning("本页是独立研究入口，不覆盖旧版页面或历史报告。留出集只评估，不参与参数选择。")
 
 with st.expander("实验设置", expanded=True):
@@ -52,6 +80,7 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
             },
             "results": {},
             "paper_only": True,
+            "runtime_build": BUILD_INFO,
         }
         for symbol in symbols:
             with st.spinner(f"正在运行 {symbol} 的独立留出诊断…"):
@@ -163,6 +192,7 @@ if payload:
         st.dataframe(pd.DataFrame(audit["trades"]), use_container_width=True, hide_index=True)
     audit_payload = {
         "paper_only": True,
+        "runtime_build": BUILD_INFO,
         "note": "仅审计独立留出集；信号只使用成交日之前的收盘价，按当日收盘价加减滑点成交。",
         "results": {symbol: item["trade_execution_audit"] for symbol, item in payload["results"].items()},
     }
