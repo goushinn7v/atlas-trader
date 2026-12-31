@@ -238,6 +238,71 @@ if public_result:
         f"数据源：{public_result['source']}；交易对：{public_result['symbol']}。"
         "序号是本地轮询计数，不是交易所推送序号；REST 轮询快照不等同于 WebSocket 实时逐笔行情。"
     )
+    st.subheader("策略引擎信号诊断")
+    st.caption("逐轮显示五个引擎的信号结果及路由共识。无信号表示本轮未触发；当前引擎接口不提供逐条未触发原因。")
+    diagnostic_rows = []
+    raw_total = 0
+    consensus_total = 0
+    for cycle_index, cycle in enumerate(public_result["cycles"], start=1):
+        diagnostic = cycle.get("signal_diagnostics", {})
+        raw_count = diagnostic.get("raw_signal_count", 0)
+        consensus_count = diagnostic.get("consensus_signal_count", 0)
+        raw_total += raw_count
+        consensus_total += consensus_count
+        with st.expander(
+            f"第 {cycle_index} 轮 · 原始信号 {raw_count} · 共识信号 {consensus_count}",
+            expanded=(cycle_index == 1),
+        ):
+            engine_rows = []
+            for engine in diagnostic.get("engines", []):
+                signals = engine.get("signals", [])
+                if not signals:
+                    engine_rows.append({
+                        "策略引擎": engine.get("engine", "unknown"),
+                        "状态": "未产生信号",
+                        "方向": "—",
+                        "置信度": "—",
+                        "强度": "—",
+                        "说明": "本轮未触发；引擎未返回具体未触发原因",
+                    })
+                else:
+                    for signal in signals:
+                        engine_rows.append({
+                            "策略引擎": engine.get("engine", "unknown"),
+                            "状态": "产生信号",
+                            "方向": signal.get("side", "—"),
+                            "置信度": f"{signal.get('confidence', 0):.3f}",
+                            "强度": f"{signal.get('strength', 0):.3f}",
+                            "说明": signal.get("rationale", ""),
+                        })
+            if engine_rows:
+                st.dataframe(pd.DataFrame(engine_rows), use_container_width=True, hide_index=True)
+            else:
+                st.info("此轮没有可用的引擎诊断记录。")
+            st.write(
+                f"路由共识引擎：{', '.join(diagnostic.get('consensus_engines', [])) or '无'}"
+            )
+            diagnostic_rows.append({
+                "轮次": cycle_index,
+                "原始信号": raw_count,
+                "共识信号": consensus_count,
+                "共识引擎": ", ".join(diagnostic.get("consensus_engines", [])) or "无",
+            })
+    dc1, dc2 = st.columns(2)
+    dc1.metric("10 轮原始信号合计", str(raw_total))
+    dc2.metric("10 轮路由共识合计", str(consensus_total))
+    if diagnostic_rows:
+        st.dataframe(pd.DataFrame(diagnostic_rows), use_container_width=True, hide_index=True)
+    coverage = public_result.get("signal_input_coverage", {})
+    if coverage:
+        with st.expander("查看行情输入覆盖范围", expanded=False):
+            st.dataframe(
+                pd.DataFrame(
+                    [{"输入项": key, "当前状态": value} for key, value in coverage.items()]
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
 _persist = storage_status()
 if _persist["durable"]:
     st.success("账户存储：已检测到 Supabase 配置。")
