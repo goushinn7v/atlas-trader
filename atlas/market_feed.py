@@ -6,7 +6,7 @@ and does not require brokerage or exchange account credentials.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from math import isfinite
 from typing import Callable, Protocol
 
@@ -158,3 +158,31 @@ class MarketDataHub:
             for item in self.last_provider_errors
         )
         raise RuntimeError(f"all {asset_class.value} data providers failed: {details}")
+
+
+
+def daily_bar_quality(bars: list[MarketBar], asset_class: AssetClass) -> dict:
+    """Report ordering, duplicate dates and calendar gaps without fabricating bars.
+
+    Crypto spot markets trade every calendar day. Equity sessions do not, so
+    this helper deliberately does not label weekends/holidays as missing stock bars.
+    """
+    dates = [bar.timestamp.date() for bar in bars]
+    duplicates = sorted({day.isoformat() for day in dates if dates.count(day) > 1})
+    out_of_order = any(left >= right for left, right in zip(dates, dates[1:]))
+    missing = []
+    if asset_class == AssetClass.CRYPTO and dates:
+        observed = set(dates)
+        cursor = min(dates)
+        last = max(dates)
+        while cursor <= last:
+            if cursor not in observed:
+                missing.append(cursor.isoformat())
+            cursor += timedelta(days=1)
+    return {
+        "bar_count": len(bars),
+        "duplicate_dates": duplicates,
+        "out_of_order": out_of_order,
+        "missing_calendar_dates": missing,
+        "continuous": not duplicates and not out_of_order and not missing,
+    }
