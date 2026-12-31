@@ -8,16 +8,23 @@ if str(REPO_ROOT) not in sys.path:
 import streamlit as st
 import pandas as pd
 import altair as alt
+import importlib
 from atlas.paper_broker import PaperBroker
 from atlas.orders import PaperOrderManager
 from atlas.demo import run_demo
-from atlas.risk import RiskManager, RiskConfig
+import atlas.risk as risk_module
+# Streamlit Cloud can retain imported Python modules across reruns/deploys.
+# Reload the risk implementation first, then reload its backtest consumer so
+# newly created managers always expose the current risk-state API.
+risk_module = importlib.reload(risk_module)
+RiskManager, RiskConfig = risk_module.RiskManager, risk_module.RiskConfig
+import atlas.risk_backtest as risk_backtest_module
+risk_backtest_module = importlib.reload(risk_backtest_module)
+run_risk_managed_sma_backtest = risk_backtest_module.run_risk_managed_sma_backtest
 from atlas.models import AssetClass
 from atlas.backtest import run_sma_backtest, make_demo_prices
-from atlas.risk_backtest import run_risk_managed_sma_backtest
 import inspect
 from datetime import date, timedelta
-import importlib
 import atlas.market_data as market_data
 from atlas.research import walk_forward_sma, fee_sensitivity, compare_strategies
 
