@@ -6,6 +6,7 @@ or broker endpoints. Sequence numbers are local poll counters, not exchange IDs.
 from __future__ import annotations
 
 import re
+import statistics
 import time
 from datetime import datetime, timezone
 from typing import Callable
@@ -148,6 +149,19 @@ def run_binance_spot_paper_cycles(
         if "poll_1" in event.quote.metadata["return_lookbacks"]:
             event.quote.metadata["return_lookback"] = event.quote.metadata["return_lookbacks"]["poll_1"]
             event.quote.metadata["return_lookback_semantics"] = "one_poll_interval"
+        # Sample standard deviation of the latest five observed one-poll
+        # returns. This is poll-interval volatility, not annualized volatility.
+        if len(price_history) >= 6:
+            recent_returns = [
+                (price_history[index] - price_history[index - 1]) / price_history[index - 1]
+                for index in range(len(price_history) - 5, len(price_history))
+                if price_history[index - 1] > 0
+            ]
+            if len(recent_returns) == 5:
+                event.quote.metadata["realized_volatility"] = statistics.stdev(recent_returns)
+                event.quote.metadata["realized_volatility_semantics"] = (
+                    "sample_stddev_of_five_one_poll_returns_not_annualized"
+                )
         # Run a read-only per-engine diagnostic alongside the paper cycle so
         # missing inputs and consensus failures are visible instead of inferred
         # from a zero-order result. Signal engines are evaluated without routing
@@ -195,7 +209,7 @@ def run_binance_spot_paper_cycles(
         "signal_input_coverage": {
             "top_of_book_imbalance": "available from best bid/ask quantities; not full order-book depth",
             "return_lookback": "available after the first poll; one-interval price change only",
-            "realized_volatility": "not supplied by this adapter",
+            "realized_volatility": "sample standard deviation of five one-poll returns after six price snapshots; not annualized",
             "large_flow_event": "not supplied by this adapter",
             "cross_venue_depth_and_costs": "not supplied by this adapter",
         },
