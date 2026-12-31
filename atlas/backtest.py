@@ -37,12 +37,15 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                      slippage_bps: float = 5.0,
                      periods_per_year: int = 252,
                      force_close_at_end: bool = False,
-                     cash_annual_yield_pct: float = 0.0) -> BacktestResult:
+                     cash_annual_yield_pct: float = 0.0,
+                     trend_filter_window: int | None = None) -> BacktestResult:
     px = [float(x) for x in prices]
     if fast_window < 2 or slow_window <= fast_window:
         raise ValueError("Require 2 <= fast_window < slow_window.")
     if len(px) < slow_window + 2:
         raise ValueError(f"Need at least slow_window + 2 prices ({slow_window + 2}).")
+    if trend_filter_window is not None and (isinstance(trend_filter_window, bool) or not isinstance(trend_filter_window, int) or trend_filter_window < 2):
+        raise ValueError("Trend filter window must be None or an integer >= 2.")
     if any(not math.isfinite(x) or x <= 0 for x in px):
         raise ValueError("Prices must be finite positive numbers.")
     numeric_inputs = {
@@ -85,6 +88,14 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
             fast = sum(px[i-fast_window:i]) / fast_window
             slow = sum(px[i-slow_window:i]) / slow_window
             target_long = fast > slow
+            if trend_filter_window is not None:
+                # Use only completed closes before the current execution bar.
+                if i < trend_filter_window + 1:
+                    target_long = False
+                else:
+                    prior_close = px[i - 1]
+                    prior_trend_sma = sum(px[i - trend_filter_window - 1:i - 1]) / trend_filter_window
+                    target_long = target_long and prior_close > prior_trend_sma
             if target_long and qty == 0 and not (force_close_at_end and i == len(px) - 1):
                 fill = price * (1 + slip)
                 q = cash / (fill * (1 + fee_rate))
