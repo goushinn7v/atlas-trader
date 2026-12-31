@@ -46,7 +46,7 @@ def test_risk_backtest_reports_rejected_orders_after_drawdown_breaker():
         slippage_bps=0,
         risk_config=RiskConfig(max_trade_notional=10_000,
                                max_gross_exposure=10_000,
-                               max_position_pct=0.25,
+                               max_position_pct=0.50,
                                max_drawdown_pct=0.05,
                                min_confidence=0.1),
     )
