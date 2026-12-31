@@ -88,3 +88,102 @@ def test_historical_market_data_rejects_invalid_inputs():
         fetch_stooq_daily("../AAPL", date(2024, 1, 1), date(2024, 2, 1))
     with pytest.raises(ValueError):
         fetch_historical_daily("unknown", "AAPL", date(2024, 1, 1), date(2024, 2, 1))
+
+
+# End-to-end orchestration acceptance tests for the unified paper core.
+import pytest
+from atlas.core import EngineConfig, PaperTradingEngine
+from atlas.engines.base import SignalEngine
+from atlas.orders import OrderStatus, PaperOrderManager
+
+
+class FixedSignalEngine(SignalEngine):
+    def __init__(self, name, side=Side.BUY, confidence=0.9):
+        self.name, self.side, self.confidence = name, side, confidence
+
+    def evaluate(self, quotes):
+        return [Signal(engine=self.name, asset=q.asset, side=self.side,
+                       confidence=self.confidence, strength=1.0,
+                       rationale="deterministic integration test") for q in quotes]
+
+
+def make_core(auto_fill=False, max_notional=1000):
+    broker = PaperBroker(starting_cash=10_000, slippage_bps=0, fee_rate=0)
+    manager = PaperOrderManager(broker)
+    engine = PaperTradingEngine(
+        manager,
+        RiskManager(RiskConfig(max_trade_notional=max_notional,
+                               max_gross_exposure=5_000, min_confidence=0.2)),
+        router=SignalRouter(min_confidence=0.2, min_engines=2),
+        config=EngineConfig(default_quantity=1, auto_fill_paper_orders=auto_fill),
+    )
+    engine.register_signal_engine(FixedSignalEngine("alpha"))
+    engine.register_signal_engine(FixedSignalEngine("beta"))
+    return engine, manager, broker
+
+
+def make_quote(price=100):
+    from atlas.models import Quote
+    return Quote(asset=asset("BTCUSDT").model_copy(update={"asset_class": AssetClass.CRYPTO}),
+                 bid=price - 0.1, ask=price + 0.1, last=price,
+                 source="unit-test", is_live=False)
+
+
+def test_strategy_registry_can_register_enable_disable():
+    engine, _, _ = make_core()
+    engine.strategies.register(FixedSignalEngine("optional"), enabled=False)
+    assert engine.strategies.evaluate([make_quote()]) == []
+    engine.strategies.enable("optional")
+    assert len(engine.strategies.evaluate([make_quote()])) == 1
+    engine.strategies.disable("optional")
+    assert engine.strategies.evaluate([make_quote()]) == []
+
+
+def test_end_to_end_signal_risk_order_and_reconciliation():
+    engine, manager, broker = make_core()
+    result = engine.process([make_quote()])
+    assert result["mode"] == "paper_only"
+    assert len(result["signals"]) == 2
+    assert len(result["routed_signals"]) == 2
+    assert len(result["submitted_orders"]) == 1
+    assert result["submitted_orders"][0].status == OrderStatus.SUBMITTED
+    assert broker.fills == []
+    assert result["reconciliation"]["matches"] is True
+    assert manager.list_orders() == result["submitted_orders"]
+
+
+def test_opt_in_paper_autofill_updates_ledger_and_position():
+    engine, manager, broker = make_core(auto_fill=True)
+    result = engine.process([make_quote()])
+    assert len(result["fills"]) == 1
+    assert len(broker.fills) == 1
+    assert broker.portfolio().positions[0].quantity == 1
+    assert manager.reconcile()["matches"] is True
+
+
+def test_risk_rejection_prevents_order_submission():
+    engine, manager, broker = make_core(auto_fill=True, max_notional=50)
+    result = engine.process([make_quote()])
+    assert result["submitted_orders"] == []
+    assert result["fills"] == []
+    assert len(result["rejected"]) == 1
+    assert manager.list_orders() == []
+    assert broker.fills == []
+
+
+def test_conflicting_signal_directions_are_vetoed():
+    engine, manager, broker = make_core()
+    engine.register_signal_engine(FixedSignalEngine("seller", side=Side.SELL))
+    result = engine.process([make_quote()])
+    assert result["routed_signals"] == []
+    assert result["submitted_orders"] == []
+    assert manager.list_orders() == []
+    assert broker.fills == []
+
+
+def test_duplicate_engine_registration_and_empty_quotes_rejected():
+    engine, _, _ = make_core()
+    with pytest.raises(ValueError, match="already registered"):
+        engine.register_signal_engine(FixedSignalEngine("alpha"))
+    with pytest.raises(ValueError, match="At least one quote"):
+        engine.process([])
