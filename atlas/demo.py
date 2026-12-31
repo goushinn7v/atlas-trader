@@ -10,8 +10,8 @@ from atlas.paper_broker import PaperBroker
 
 def run_demo(broker: PaperBroker, risk_manager: RiskManager | None = None):
     quotes = [
-        Quote(asset=Asset(symbol="DEMO_STOCK", asset_class=AssetClass.STOCK, venue="demo"), bid=99.99, ask=100.01, last=100.00, volume=100000, source="synthetic-demo", metadata={"return_lookback": 0.025, "realized_volatility": 0.012}),
-        Quote(asset=Asset(symbol="DEMO_COIN", asset_class=AssetClass.CRYPTO, venue="demo"), bid=49.99, ask=50.01, last=50.00, volume=200000, source="synthetic-demo", metadata={"return_lookback": 0.018, "realized_volatility": 0.04, "large_flow_event": {"direction": "buy", "confidence": 0.65, "notional_score": 0.7}})
+        Quote(asset=Asset(symbol="DEMO_STOCK", asset_class=AssetClass.STOCK, venue="demo"), bid=99.99, ask=100.01, last=100.00, volume=100000, source="synthetic-demo", metadata={"return_lookback": 0.025, "realized_volatility": 0.012, "orderbook_imbalance": 0.35}),
+        Quote(asset=Asset(symbol="DEMO_COIN", asset_class=AssetClass.CRYPTO, venue="demo"), bid=49.99, ask=50.01, last=50.00, volume=200000, source="synthetic-demo", metadata={"return_lookback": 0.018, "realized_volatility": 0.04, "volatility_breakout_direction": "buy", "orderbook_imbalance": 0.4, "large_flow_event": {"verified": True, "event_id": "demo-whale-001", "source": "synthetic-demo", "direction": "buy", "confidence": 0.65, "notional_score": 0.7}})
     ]
     engines = [OrderFlowEngine(), MomentumEngine(), VolatilityEngine(), WhaleFlowEngine(), ArbitrageEngine()]
     signals = [s for engine in engines for s in engine.evaluate(quotes)]
