@@ -54,8 +54,9 @@ def _apply_l2(book: dict, message: dict, product_id: str) -> None:
             continue
         for update in event.get("updates", []):
             side = update.get("side")
-            if side not in {"bid", "ask"}:
+            if side not in {"bid", "ask", "offer"}:
                 continue
+            side = "ask" if side == "offer" else side
             price = _number(update.get("price_level"), "price level")
             quantity = _number(update.get("new_quantity"), "quantity", allow_zero=True)
             levels = book["bids"] if side == "bid" else book["asks"]
@@ -154,7 +155,7 @@ def collect_coinbase_spot_websocket_events(
             trades = _extract_trades(message, product_id)
             if trades:
                 latest_trade = trades[-1]
-            if message.get("channel") == "l2_data" and latest_trade and book["bids"] and book["asks"]:
+            if latest_trade and book["bids"] and book["asks"]:
                 event = build_coinbase_event(product_id, len(events) + 1, book, latest_trade)
                 if not events or event.quote.timestamp > events[-1].quote.timestamp:
                     events.append(event)
