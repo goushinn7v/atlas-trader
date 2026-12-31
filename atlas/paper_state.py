@@ -150,6 +150,7 @@ def _normalize_snapshot_for_compare(payload):
     normalized.setdefault("idempotency_keys", {})
     normalized.setdefault("orders", [])
     normalized.setdefault("demo_run_completed", False)
+    normalized.setdefault("equity_history", [])
     normalized.pop("version", None)
     return normalized
 
@@ -282,6 +283,7 @@ def _serialize(broker, demo_run_completed):
         "idempotency_keys": {k: v.order_id for k, v in getattr(broker, "_idempotency_keys", {}).items()},
         "demo_run_completed": bool(demo_run_completed),
         "orders": getattr(getattr(broker, "_paper_order_manager", None), "export_state", lambda: [])(),
+        "equity_history": list(getattr(broker, "_equity_history", [])),
     }
 
 
@@ -491,11 +493,38 @@ def _restore(payload, broker_factory):
         from atlas.orders import PaperOrderManager
         manager = PaperOrderManager(broker)
         manager.restore_state(payload["orders"])
+    history = payload.get("equity_history", [])
+    if not isinstance(history, list):
+        raise ValueError("Invalid equity history")
+    broker._equity_history = history
     _validate_restored_account(broker, payload)
     return broker, bool(payload.get("demo_run_completed", False))
 
 
+def _record_equity_snapshot(broker):
+    """Append a real paper-account valuation only when account state changes."""
+    from datetime import datetime, timezone
+    portfolio = broker.portfolio()
+    history = list(getattr(broker, "_equity_history", []))
+    snapshot = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "cash": float(portfolio.cash),
+        "equity": float(portfolio.equity),
+        "realized_pnl": float(portfolio.realized_pnl),
+        "unrealized_pnl": float(portfolio.unrealized_pnl),
+        "positions": len(portfolio.positions),
+        "fills": len(broker.fills),
+    }
+    if not history or any(
+        history[-1].get(key) != snapshot[key]
+        for key in ("cash", "equity", "realized_pnl", "unrealized_pnl", "positions", "fills")
+    ):
+        history.append(snapshot)
+        broker._equity_history = history[-5000:]
+
+
 def save_state(broker, demo_run_completed: bool) -> None:
+    _record_equity_snapshot(broker)
     payload = _serialize(broker, demo_run_completed)
     if _remote_save(payload):
         return
