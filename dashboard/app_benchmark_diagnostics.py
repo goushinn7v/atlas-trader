@@ -293,9 +293,11 @@ if payload:
             for label, key in (("原策略独有交易", "baseline_only_trades"),
                                ("过滤策略新增交易", "filtered_only_trades"),
                                ("共同交易盈亏变化", "matched_trade_pnl_changes")):
+                st.markdown(f"**{label}（{len(paths[key])} 笔）**")
                 if paths[key]:
-                    st.markdown(label)
                     st.dataframe(pd.DataFrame(paths[key]), use_container_width=True, hide_index=True)
+                else:
+                    st.caption("本次留出集没有该类交易变化（0 笔）。")
         st.markdown("**最大回撤区间归因**")
         dd_rows = []
         for model, key in (("原始 SMA", "baseline_max_drawdown"), ("过滤策略", "filtered_max_drawdown")):
@@ -324,6 +326,43 @@ if payload:
         else:
             st.success("没有发现成交动作与前序收盘价信号不一致的情况。")
         st.dataframe(pd.DataFrame(audit["trades"]), use_container_width=True, hide_index=True)
+    path_diagnostics_payload = {
+        "paper_only": True,
+        "runtime_build": BUILD_INFO,
+        "note": "基准与过滤策略在相同独立留出集、相同原始 SMA 参数和成本假设下逐笔比较；不构成实盘建议。",
+        "results": {
+            symbol: {
+                "selected_controls": item["short_term_trade_filter"]["selected_controls"],
+                **item["short_term_trade_filter"]["path_diagnostics"],
+            }
+            for symbol, item in payload["results"].items()
+        },
+    }
+    st.download_button(
+        "下载交易路径与最大回撤归因 JSON",
+        data=json.dumps(path_diagnostics_payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        file_name="atlas_trade_path_drawdown_attribution.json",
+        mime="application/json",
+        use_container_width=True,
+    )
+    path_rows = []
+    for symbol, result in path_diagnostics_payload["results"].items():
+        for category, key in (("原策略独有交易", "baseline_only_trades"),
+                              ("过滤策略新增交易", "filtered_only_trades"),
+                              ("共同交易盈亏变化", "matched_trade_pnl_changes")):
+            for trade in result[key]:
+                path_rows.append({"symbol": symbol, "category": category, **trade})
+    path_columns = ["symbol", "category", "entry_date", "exit_date", "holding_bars",
+                    "net_trade_pnl", "forced_liquidation", "baseline_net_pnl",
+                    "filtered_net_pnl", "pnl_difference"]
+    path_csv = pd.DataFrame(path_rows, columns=path_columns).to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        "下载逐笔交易变化 CSV（含类别标记）",
+        data=path_csv,
+        file_name="atlas_trade_path_changes.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
     audit_payload = {
         "paper_only": True,
         "runtime_build": BUILD_INFO,
