@@ -141,11 +141,43 @@ def run_binance_spot_paper_cycles(
             event.quote.metadata["return_lookback"] = (event.quote.last - previous_price) / previous_price
             event.quote.metadata["return_lookback_semantics"] = "one_poll_interval"
         previous_price = event.quote.last
-        results.append(
-            coordinator.run_events(
-                f"public-binance:{symbol.upper()}:{event.event_id}", [event]
-            )
+        # Run a read-only per-engine diagnostic alongside the paper cycle so
+        # missing inputs and consensus failures are visible instead of inferred
+        # from a zero-order result. Signal engines are evaluated without routing
+        # orders here; the coordinator remains the sole execution path.
+        engine_diagnostics = []
+        engine_map = getattr(getattr(coordinator, "engine", None), "signal_engines", {})
+        diagnostic_signals = []
+        for engine_name, signal_engine in sorted(engine_map.items()):
+            engine_signals = signal_engine.evaluate([event.quote])
+            diagnostic_signals.extend(engine_signals)
+            engine_diagnostics.append({
+                "engine": engine_name,
+                "signals": [
+                    {
+                        "side": signal.side.value,
+                        "confidence": signal.confidence,
+                        "strength": signal.strength,
+                        "rationale": signal.rationale,
+                    }
+                    for signal in engine_signals
+                ],
+                "status": "signal" if engine_signals else "no_signal",
+            })
+        routed_diagnostics = (
+            coordinator.engine.router.route(diagnostic_signals)
+            if engine_map else []
         )
+        cycle_result = coordinator.run_events(
+            f"public-binance:{symbol.upper()}:{event.event_id}", [event]
+        )
+        cycle_result["signal_diagnostics"] = {
+            "engines": engine_diagnostics,
+            "raw_signal_count": len(diagnostic_signals),
+            "consensus_signal_count": len(routed_diagnostics),
+            "consensus_engines": sorted({signal.engine for signal in routed_diagnostics}),
+        }
+        results.append(cycle_result)
     monitor = coordinator.monitor()
     return {
         "symbol": symbol.upper(),

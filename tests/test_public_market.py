@@ -122,3 +122,42 @@ def test_ten_live_poll_events_are_forwarded_one_by_one_to_paper_coordinator():
     assert result["signal_input_coverage"]["large_flow_event"] == "not supplied by this adapter"
     assert "return_lookback" not in coordinator.events[0][1].quote.metadata
     assert coordinator.events[1][1].quote.metadata["return_lookback"] == pytest.approx(0.0)
+
+
+def test_public_paper_cycle_exposes_per_engine_and_consensus_diagnostics():
+    from types import SimpleNamespace
+    from atlas.engines.order_flow import OrderFlowEngine
+    from atlas.engines.router import SignalRouter
+    from atlas.public_market import run_binance_spot_paper_cycles
+
+    class DiagnosticCoordinator:
+        def __init__(self):
+            self.engine = SimpleNamespace(
+                signal_engines={"order_flow": OrderFlowEngine()},
+                router=SignalRouter(min_confidence=0.55, min_engines=1),
+            )
+
+        def run_events(self, cycle_id, events):
+            return {"cycle_id": cycle_id, "signals_count": 0, "status": "healthy"}
+
+        def monitor(self):
+            return {"cycles_completed": 1}
+
+    def imbalanced_get(url, params, headers, timeout):
+        symbol = params["symbol"]
+        if url.endswith("/bookTicker"):
+            return FakeResponse({
+                "symbol": symbol, "bidPrice": "60000.0", "bidQty": "9",
+                "askPrice": "60001.0", "askQty": "1",
+            })
+        return FakeResponse({"symbol": symbol, "price": "60000.5"})
+
+    result = run_binance_spot_paper_cycles(
+        DiagnosticCoordinator(), count=1, http_get=imbalanced_get,
+        sleep=lambda _seconds: None,
+    )
+    diagnostic = result["cycles"][0]["signal_diagnostics"]
+    assert diagnostic["raw_signal_count"] == 1
+    assert diagnostic["consensus_signal_count"] == 1
+    assert diagnostic["consensus_engines"] == ["order_flow"]
+    assert diagnostic["engines"][0]["status"] == "signal"
