@@ -33,3 +33,18 @@ def test_minimum_holding_period_prevents_early_signal_exit():
     sells = [x for x in result.trades_log if x["side"] == "SELL"]
     for buy, sell in zip(buys, sells):
         assert dates.index(sell["date"]) - dates.index(buy["date"]) >= 3
+
+
+def test_trade_path_diagnostics_reports_identical_paths_and_drawdown_regimes():
+    from atlas.trade_path_diagnostics import compare_trade_management_paths
+    dates = [f"2024-{(i // 28)+1:02d}-{(i % 28)+1:02d}" for i in range(80)]
+    prices = [100 + i * 0.2 if i < 30 else 106 - (i - 30) * 0.4 for i in range(80)]
+    result = compare_trade_management_paths(
+        prices, dates, fast_window=3, slow_window=8,
+        entry_confirmation_bars=1, minimum_holding_bars=0,
+    )
+    assert result["paths_identical"] is True
+    assert result["baseline_trade_count"] == result["filtered_trade_count"]
+    dd = result["baseline_max_drawdown"]
+    assert dd["peak_date"] <= dd["trough_date"]
+    assert sum(dd["regime_bars_peak_to_trough"].values()) == dd["peak_to_trough_bars"] + 1

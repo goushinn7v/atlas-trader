@@ -24,6 +24,7 @@ from atlas import trend_filter_research as trend_filter_module
 from atlas import backtest as backtest_module
 from atlas import trade_loss_attribution as trade_loss_module
 from atlas import short_term_trade_filter as short_term_filter_module
+from atlas import trade_path_diagnostics as trade_path_module
 
 
 def runtime_build_info():
@@ -157,6 +158,20 @@ if st.button("运行基准与阶段诊断", type="primary", use_container_width=
                     slippage_bps=float(slippage),
                     periods_per_year=252,
                 )
+                trade_path_module = importlib.reload(trade_path_module)
+                split_prices, split_dates = prices[split:], dates[split:]
+                trade_path_diagnostics = trade_path_module.compare_trade_management_paths(
+                    split_prices, split_dates,
+                    fast_window=robust["selected"]["fast_window"],
+                    slow_window=robust["selected"]["slow_window"],
+                    initial_cash=float(initial_cash),
+                    cash_annual_yield_pct=float(cash_yield),
+                    fee_rate=float(fee_pct) / 100.0,
+                    slippage_bps=float(slippage),
+                    entry_confirmation_bars=trade_management["selected_controls"]["entry_confirmation_bars"],
+                    minimum_holding_bars=trade_management["selected_controls"]["minimum_holding_bars"],
+                )
+                trade_management["path_diagnostics"] = trade_path_diagnostics
                 payload["results"][symbol] = {
                     "source": raw.attrs.get("source", "数据源未标注"),
                     "first_date": dates[0], "last_date": dates[-1], "bars": len(prices),
@@ -270,6 +285,30 @@ if payload:
             })
         st.dataframe(pd.DataFrame(comparison), use_container_width=True, hide_index=True)
         st.caption(f"交易次数变化：{research['trade_frequency_change']['baseline_round_trips']} → {research['trade_frequency_change']['filtered_round_trips']}")
+        paths = research["path_diagnostics"]
+        if paths["paths_identical"]:
+            st.warning("过滤策略与原始 SMA 的逐笔进出场日期及盈亏完全相同；本轮参数没有改变实际交易路径。")
+        else:
+            st.markdown("**逐笔交易变化归因**")
+            for label, key in (("原策略独有交易", "baseline_only_trades"),
+                               ("过滤策略新增交易", "filtered_only_trades"),
+                               ("共同交易盈亏变化", "matched_trade_pnl_changes")):
+                if paths[key]:
+                    st.markdown(label)
+                    st.dataframe(pd.DataFrame(paths[key]), use_container_width=True, hide_index=True)
+        st.markdown("**最大回撤区间归因**")
+        dd_rows = []
+        for model, key in (("原始 SMA", "baseline_max_drawdown"), ("过滤策略", "filtered_max_drawdown")):
+            dd = paths[key]
+            dd_rows.append({
+                "模型": model, "峰值日期": dd["peak_date"], "谷底日期": dd["trough_date"],
+                "恢复日期": dd["recovery_date"] or "截至期末未恢复",
+                "最大回撤%": round(dd["max_drawdown_pct"], 2),
+                "峰值至谷底交易日数": dd["peak_to_trough_bars"],
+                "主要市场阶段": dd["dominant_regime_peak_to_trough"],
+                "区间阶段分布": dd["regime_bars_peak_to_trough"],
+            })
+        st.dataframe(pd.DataFrame(dd_rows), use_container_width=True, hide_index=True)
         with st.expander(f"{symbol} · 训练验证参数评分"):
             st.dataframe(pd.DataFrame(research["selection_scores"]), use_container_width=True, hide_index=True)
 
