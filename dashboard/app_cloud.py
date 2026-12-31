@@ -28,6 +28,9 @@ def build_risk_manager():
         "max_open_positions": 5,
         "min_confidence": 0.20,
         "max_daily_loss_pct": 0.02,
+        "max_position_pct": 0.25,
+        "stop_loss_pct": 0.05,
+        "max_drawdown_pct": 0.10,
     }
     supported = inspect.signature(RiskConfig).parameters
     config = RiskConfig(**{k: v for k, v in values.items() if k in supported})
@@ -289,15 +292,46 @@ st.download_button(
     use_container_width=True,
 )
 
-with st.expander("当前模拟风控参数", expanded=False):
+with st.expander("模拟风控配置与账户风险", expanded=True):
+    risk_config = st.session_state.risk_manager.config
+    with st.form("paper_risk_configuration"):
+        c1, c2 = st.columns(2)
+        max_trade = c1.number_input("单笔金额上限", min_value=1.0, value=float(risk_config.max_trade_notional), step=100.0)
+        max_gross = c2.number_input("总持仓敞口上限", min_value=1.0, value=float(risk_config.max_gross_exposure), step=500.0)
+        max_positions = c1.number_input("最大持仓标的数", min_value=1, max_value=100, value=int(risk_config.max_open_positions), step=1)
+        max_position_pct = c2.slider("单一标的仓位上限", min_value=0.01, max_value=1.0, value=float(risk_config.max_position_pct), step=0.01, format="%.0f%%")
+        stop_loss_pct = c1.slider("单仓止损提醒阈值", min_value=0.01, max_value=0.50, value=float(risk_config.stop_loss_pct), step=0.01, format="%.0f%%")
+        max_daily_loss_pct = c2.slider("每日亏损熔断", min_value=0.001, max_value=0.20, value=float(risk_config.max_daily_loss_pct), step=0.001, format="%.1f%%")
+        max_drawdown_pct = c1.slider("账户最大回撤熔断", min_value=0.01, max_value=0.50, value=float(risk_config.max_drawdown_pct), step=0.01, format="%.0f%%")
+        min_confidence = c2.slider("最低信号置信度", min_value=0.0, max_value=1.0, value=float(risk_config.min_confidence), step=0.01)
+        apply_risk = st.form_submit_button("应用模拟风控参数", use_container_width=True)
+    if apply_risk:
+        risk_config.max_trade_notional = max_trade
+        risk_config.max_gross_exposure = max_gross
+        risk_config.max_open_positions = int(max_positions)
+        risk_config.max_position_pct = max_position_pct
+        risk_config.stop_loss_pct = stop_loss_pct
+        risk_config.max_daily_loss_pct = max_daily_loss_pct
+        risk_config.max_drawdown_pct = max_drawdown_pct
+        risk_config.min_confidence = min_confidence
+        st.success("模拟风控参数已应用到当前会话。")
+        st.rerun()
+    risk_report = st.session_state.risk_manager.risk_snapshot(broker.portfolio())
     st.write({
-        "单笔交易名义金额上限": f"{st.session_state.risk_manager.config.max_trade_notional:,.2f}",
-        "总持仓敞口上限": f"{st.session_state.risk_manager.config.max_gross_exposure:,.2f}",
-        "最大持仓标的数": st.session_state.risk_manager.config.max_open_positions,
-        "每日亏损上限": f"{st.session_state.risk_manager.config.max_daily_loss_pct:.1%}",
-        "最低信号置信度": f"{st.session_state.risk_manager.config.min_confidence:.0%}",
+        "账户权益": f"{risk_report['equity']:,.2f}",
+        "当前总敞口": f"{risk_report['gross_exposure']:,.2f}",
+        "总敞口占权益比例": f"{risk_report['gross_exposure_pct']:.1%}",
+        "账户历史峰值权益（本会话）": f"{risk_report['peak_equity']:,.2f}",
+        "当前回撤（相对本会话峰值）": f"{risk_report['drawdown_pct']:.2%}",
+        "最大回撤熔断": "已触发" if risk_report["max_drawdown_tripped"] else "未触发",
     })
-    st.caption("当前配置：单笔金额、总敞口、持仓数量与每日亏损熔断均由风控模块执行；达到每日亏损上限后禁止新增买入。")
+    breaches = risk_report["stop_loss_breaches"]
+    if breaches:
+        st.warning("发现达到止损提醒阈值的持仓。当前仅报警，不会自动卖出。")
+        st.dataframe(pd.DataFrame(breaches), use_container_width=True, hide_index=True)
+    else:
+        st.success("当前没有持仓触发止损提醒。")
+    st.caption("止损阈值用于提示，不自动提交卖单；每日亏损和最大回撤熔断会阻止新增买入。账户峰值回撤从本会话开始跟踪。")
 
 left, right = st.columns(2)
 with left:

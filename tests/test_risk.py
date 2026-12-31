@@ -171,3 +171,31 @@ def test_order_model_rejects_nan_quantity_before_risk_check():
 
     with pytest.raises(ValidationError):
         make_order(quantity=float("nan"))
+
+
+def test_position_percentage_limit_blocks_concentration():
+    risk = RiskManager(RiskConfig(max_trade_notional=50_000, max_gross_exposure=100_000,
+                                  max_position_pct=0.002, min_confidence=0.2))
+    approved, reason = risk.approve(make_order(quantity=3, price=100), make_portfolio(), TODAY)
+    assert approved is False
+    assert "max_position_pct" in reason
+
+
+def test_stop_loss_breaches_are_alerts_only():
+    held_asset = Asset(symbol="LOSS", asset_class=AssetClass.STOCK, venue="paper")
+    held = Position(asset=held_asset, quantity=2, average_price=100, market_price=94)
+    risk = RiskManager(RiskConfig(stop_loss_pct=0.05))
+    breaches = risk.stop_loss_breaches(make_portfolio(positions={"stock:LOSS": held}))
+    assert len(breaches) == 1
+    assert breaches[0]["symbol"] == "LOSS"
+    assert breaches[0]["loss_pct"] == 0.06
+
+
+def test_max_drawdown_circuit_breaker_blocks_new_buys():
+    risk = RiskManager(RiskConfig(max_drawdown_pct=0.05, min_confidence=0.2))
+    risk.approve(make_order(), make_portfolio(equity=100_000), TODAY)
+    drawdown = make_portfolio(equity=94_000)
+    approved, reason = risk.approve(make_order(), drawdown, TODAY)
+    assert approved is False
+    assert "Maximum drawdown" in reason
+    assert risk.max_drawdown_tripped is True
