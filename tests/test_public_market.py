@@ -75,3 +75,44 @@ def test_public_quote_rejects_crossed_book():
 def test_public_quote_rejects_invalid_symbol(symbol):
     with pytest.raises(ValueError, match="symbol"):
         fetch_binance_spot_event(symbol, 1, http_get=_fake_get)
+
+
+def test_ten_live_poll_events_are_forwarded_one_by_one_to_paper_coordinator():
+    from atlas.public_market import run_binance_spot_paper_cycles
+
+    class FakeCoordinator:
+        def __init__(self):
+            self.events = []
+
+        def run_events(self, cycle_id, events):
+            self.events.append((cycle_id, events[0]))
+            return {
+                "timestamp": events[0].quote.timestamp.isoformat(),
+                "quotes_received": 1,
+                "signals_count": 0,
+                "submitted_count": 0,
+                "fills_count": 0,
+                "status": "healthy",
+            }
+
+        def monitor(self):
+            gate = MarketDataQualityGate()
+            for _, event in self.events:
+                accepted, reason = gate.accept(event, now=datetime.now(timezone.utc))
+                assert accepted, reason
+            return {
+                "cycles_completed": len(self.events),
+                "market_data_quality": gate.snapshot(),
+                "reconciliation": {"matches": True},
+            }
+
+    coordinator = FakeCoordinator()
+    result = run_binance_spot_paper_cycles(
+        coordinator, count=10, interval_seconds=0.5,
+        http_get=_fake_get, sleep=lambda _seconds: None,
+    )
+
+    assert len(result["cycles"]) == 10
+    assert len(coordinator.events) == 10
+    assert result["monitor"]["market_data_quality"]["accepted_count"] == 10
+    assert result["sequence_semantics"].startswith("local polling counter")
