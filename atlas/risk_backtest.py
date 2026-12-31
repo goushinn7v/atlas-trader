@@ -102,7 +102,14 @@ def run_risk_managed_sma_backtest(
                     # RiskManager checks quantity * reference_price (mark), not the
                     # slipped execution price. Size against the same reference
                     # price so sell orders stay within max_trade_notional.
-                    order_qty = min(quantity, notional_cap / mark if mark else 0.0) * (1.0 - 1e-8)
+                    # Close the full position when its reference notional is
+                    # within the cap. Applying the safety haircut to a full exit
+                    # leaves tiny residuals that trigger meaningless sell fills
+                    # on subsequent bars.
+                    if quantity * mark <= notional_cap:
+                        order_qty = quantity
+                    else:
+                        order_qty = (notional_cap / mark) * (1.0 - 1e-8) if mark else 0.0
                 if order_qty > 1e-12:
                     request = OrderRequest(
                         asset=Asset(symbol=symbol, asset_class=asset_class, venue="backtest"),
