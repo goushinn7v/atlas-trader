@@ -109,7 +109,7 @@ def build_coinbase_event(product_id: str, sequence: int, book: dict, trade: dict
     base = product_id.split("-")[0]
     quote = Quote(
         asset=Asset(symbol=product_id, asset_class=AssetClass.CRYPTO, venue="coinbase-advanced-trade"),
-        bid=bid, ask=ask, last=last, timestamp=timestamp,
+        bid=bid, ask=ask, last=last, timestamp=received_at,
         source="coinbase_advanced_trade_public_websocket_level2_market_trades",
         is_live=True,
         metadata={
