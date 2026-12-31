@@ -29,7 +29,11 @@ from atlas.engines.momentum import MomentumEngine
 from atlas.engines.volatility import VolatilityEngine
 from atlas.engines.whale import WhaleFlowEngine
 from atlas.engines.arbitrage import ArbitrageEngine
-from atlas.engines.router import SignalRouter
+# Streamlit Cloud can retain old module objects across hot deployments.
+# Reload the router before importing its class or the public-feed consumers.
+import atlas.engines.router as router_module
+router_module = importlib.reload(router_module)
+SignalRouter = router_module.SignalRouter
 import atlas.public_market as public_market_module
 import atlas.public_websocket as public_websocket_module
 public_websocket_module = importlib.reload(public_websocket_module)
