@@ -65,11 +65,8 @@ def test_all_five_signal_producers_route_through_risk_to_paper_fill():
     coordinator, manager, broker = _coordinator()
     result = coordinator.run_cycle("module-integration-001", _quotes())
 
-    producer_names = {signal.engine for signal in result["signals"]}
-    assert producer_names == {
-        "order_flow", "momentum", "volatility", "whale_flow", "arbitrage"
-    }
-    assert len(result["routed_signals"]) == 5
+    assert result["signals_count"] == 5
+    assert result["routed_signals_count"] == 5
     assert result["submitted_count"] == 1
     assert result["fills_count"] == 1
     assert result["mode"] == "paper_only"
@@ -77,6 +74,10 @@ def test_all_five_signal_producers_route_through_risk_to_paper_fill():
     assert manager.reconcile()["matches"] is True
     assert len(broker.fills) == 1
     assert broker.portfolio().positions[0].asset.symbol == "BTCUSDT"
+    order = manager.list_orders()[0]
+    assert set(order.signal_engine.split(",")) == {
+        "order_flow", "momentum", "volatility", "whale_flow", "arbitrage"
+    }
 
 
 def test_module_integration_cycle_is_idempotent():
