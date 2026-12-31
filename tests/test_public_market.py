@@ -513,3 +513,38 @@ def test_coinbase_engine_no_signal_reasons_are_specific_to_missing_inputs():
     assert "below_threshold" in _coinbase_no_signal_reason(
         "order_flow", OrderFlowEngine(), quote
     )
+
+
+def test_coinbase_paper_cycles_add_only_observed_multi_horizon_history(monkeypatch):
+    from types import SimpleNamespace
+    import atlas.public_coinbase as coinbase
+
+    book = {"bids": {60000.0: 3.0}, "asks": {60001.0: 1.0}}
+    events = [
+        coinbase.build_coinbase_event("BTC-USD", i + 1, book, {
+            "price": str(price), "trade_id": f"t{i}", "side": "BUY",
+            "time": "2026-12-31T11:00:00Z",
+        })
+        for i, price in enumerate([60000, 60010, 60020, 60030, 60040, 60200])
+    ]
+    monkeypatch.setattr(coinbase, "collect_coinbase_spot_websocket_events",
+                        lambda *args, **kwargs: events)
+
+    class Coordinator:
+        def __init__(self):
+            self.engine = SimpleNamespace(signal_engines={}, router=None)
+            self.seen = []
+        def run_events(self, cycle_id, event_list):
+            self.seen.append(event_list[0].quote.metadata.copy())
+            return {"signals_count": 0, "status": "healthy"}
+        def monitor(self):
+            return {"cycles_completed": len(self.seen)}
+
+    coordinator = Coordinator()
+    result = coinbase.run_coinbase_websocket_paper_cycles(coordinator, count=6)
+    assert len(result["cycles"]) == 6
+    assert "poll_1" not in coordinator.seen[0]["return_lookbacks"]
+    assert coordinator.seen[1]["return_lookbacks"]["poll_1"] == pytest.approx(10 / 60000)
+    assert coordinator.seen[5]["return_lookbacks"]["poll_5"] == pytest.approx(200 / 60000)
+    assert coordinator.seen[5]["realized_volatility"] > 0
+    assert "not_annualized" in coordinator.seen[5]["realized_volatility_semantics"]
