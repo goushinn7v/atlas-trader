@@ -88,6 +88,41 @@ if "reset_requested" not in st.session_state:
     st.session_state.reset_requested = False
 if "risk_manager" not in st.session_state:
     st.session_state.risk_manager = build_risk_manager()
+else:
+    # Streamlit may preserve session_state objects across a code deployment.
+    # Rebuild an older RiskManager instance when new config fields/methods are
+    # missing, while retaining its existing thresholds and session breaker state.
+    existing_risk = st.session_state.risk_manager
+    existing_config = getattr(existing_risk, "config", None)
+    required_defaults = {
+        "max_trade_notional": 500.0,
+        "max_gross_exposure": 5000.0,
+        "max_open_positions": 5,
+        "min_confidence": 0.20,
+        "max_daily_loss_pct": 0.02,
+        "max_position_pct": 0.25,
+        "stop_loss_pct": 0.05,
+        "max_drawdown_pct": 0.10,
+    }
+    stale = (
+        existing_config is None
+        or any(not hasattr(existing_config, name) for name in required_defaults)
+        or not callable(getattr(existing_risk, "risk_snapshot", None))
+        or not callable(getattr(existing_risk, "stop_loss_breaches", None))
+    )
+    if stale:
+        values = {
+            name: getattr(existing_config, name, default)
+            for name, default in required_defaults.items()
+        }
+        migrated = RiskManager(RiskConfig(**values))
+        for name in (
+            "_session_day", "_session_start_equity", "_circuit_breaker_tripped",
+            "_peak_equity", "_max_drawdown_tripped",
+        ):
+            if hasattr(existing_risk, name):
+                setattr(migrated, name, getattr(existing_risk, name))
+        st.session_state.risk_manager = migrated
 if "backtest_result" not in st.session_state:
     st.session_state.backtest_result = None
 
