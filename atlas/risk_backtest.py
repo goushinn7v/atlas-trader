@@ -88,7 +88,11 @@ def run_risk_managed_sma_backtest(
                 )
                 if side == Side.BUY:
                     fill_price = mark * (1 + slip)
+                    # Leave a small deterministic headroom below the allocation
+                    # ceiling. The risk manager values the request at reference
+                    # price while the simulator fills at the slipped price.
                     budget = min(notional_cap, cash / (1 + fee_rate))
+                    budget *= (1.0 - 1e-8)
                     order_qty = budget / (fill_price * (1 + fee_rate)) if budget > 0 else 0.0
                 else:
                     fill_price = mark * (1 - slip)
