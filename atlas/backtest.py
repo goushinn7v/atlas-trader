@@ -38,7 +38,9 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                      periods_per_year: int = 252,
                      force_close_at_end: bool = False,
                      cash_annual_yield_pct: float = 0.0,
-                     trend_filter_window: int | None = None) -> BacktestResult:
+                     trend_filter_window: int | None = None,
+                     entry_confirmation_bars: int = 1,
+                     minimum_holding_bars: int = 0) -> BacktestResult:
     px = [float(x) for x in prices]
     if fast_window < 2 or slow_window <= fast_window:
         raise ValueError("Require 2 <= fast_window < slow_window.")
@@ -46,6 +48,10 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError(f"Need at least slow_window + 2 prices ({slow_window + 2}).")
     if trend_filter_window is not None and (isinstance(trend_filter_window, bool) or not isinstance(trend_filter_window, int) or trend_filter_window < 2):
         raise ValueError("Trend filter window must be None or an integer >= 2.")
+    if isinstance(entry_confirmation_bars, bool) or not isinstance(entry_confirmation_bars, int) or entry_confirmation_bars < 1:
+        raise ValueError("Entry confirmation bars must be a positive integer.")
+    if isinstance(minimum_holding_bars, bool) or not isinstance(minimum_holding_bars, int) or minimum_holding_bars < 0:
+        raise ValueError("Minimum holding bars must be a non-negative integer.")
     if any(not math.isfinite(x) or x <= 0 for x in px):
         raise ValueError("Prices must be finite positive numbers.")
     numeric_inputs = {
@@ -75,6 +81,8 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         raise ValueError("Dates must be in strictly increasing chronological order.")
     cash, qty, fees, slippage_cost = float(initial_cash), 0.0, 0.0, 0.0
     entry_cost = None
+    entry_bar = None
+    long_signal_streak = 0
     closed_pnls = []
     log, curve = [], []
     slip = slippage_bps / 10000.0
@@ -96,7 +104,9 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                     prior_close = px[i - 1]
                     prior_trend_sma = sum(px[i - trend_filter_window - 1:i - 1]) / trend_filter_window
                     target_long = target_long and prior_close > prior_trend_sma
-            if target_long and qty == 0 and not (force_close_at_end and i == len(px) - 1):
+            long_signal_streak = long_signal_streak + 1 if target_long else 0
+            confirmed_long = long_signal_streak >= entry_confirmation_bars
+            if confirmed_long and qty == 0 and not (force_close_at_end and i == len(px) - 1):
                 fill = price * (1 + slip)
                 q = cash / (fill * (1 + fee_rate))
                 notional = q * fill
@@ -105,10 +115,11 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                 cash -= notional + fee
                 qty = q
                 entry_cost = fill * (1 + fee_rate)
+                entry_bar = i
                 fees += fee
                 action = "BUY"
                 log.append({"date": labels[i], "side": action, "price": fill, "quantity": q, "fee": fee})
-            elif not target_long and qty > 0:
+            elif not confirmed_long and qty > 0 and (entry_bar is None or i - entry_bar >= minimum_holding_bars):
                 fill = price * (1 - slip)
                 notional = qty * fill
                 slippage_cost += qty * (price - fill)
@@ -118,7 +129,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
                 closed_pnls.append(pnl)
                 fees += fee
                 log.append({"date": labels[i], "side": "SELL", "price": fill, "quantity": qty, "fee": fee, "trade_pnl": pnl})
-                qty, entry_cost, action = 0.0, None, "SELL"
+                qty, entry_cost, entry_bar, action = 0.0, None, None, "SELL"
         curve.append({"date": labels[i], "equity": cash + qty * price, "price": price, "action": action or "HOLD"})
     if force_close_at_end and qty > 0:
         price = px[-1]
@@ -133,7 +144,7 @@ def run_sma_backtest(prices: Iterable[float], dates: Iterable[str] | None = None
         log.append({"date": labels[-1], "side": "SELL", "price": fill,
                     "quantity": qty, "fee": fee, "trade_pnl": pnl,
                     "forced_liquidation": True})
-        qty, entry_cost = 0.0, None
+        qty, entry_cost, entry_bar = 0.0, None, None
         curve[-1]["equity"] = cash
         curve[-1]["action"] = "FORCED_SELL"
     final_equity = cash + qty * px[-1]
