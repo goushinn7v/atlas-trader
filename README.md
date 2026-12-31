@@ -38,7 +38,7 @@ Tests: `pytest -q`
 Free apps can sleep after inactivity; in-memory paper state may reset after restarts. Not suitable for 24/7 or live trading.
 
 ## Limitations / next steps
-QuantConnect LEAN is the selected future backtesting foundation but is not embedded yet. Real stock/crypto feeds, order-book depth, on-chain whale data, cross-venue executable depth, fee schedules, and historical backtesting adapters are not implemented. This MVP only validates signal/risk/paper plumbing using synthetic demo quotes. Never connect live credentials to this starter.
+QuantConnect LEAN is the selected future backtesting foundation but is not embedded yet. Real-time streaming feeds, order-book depth, on-chain whale data, cross-venue executable depth, and institutional fee schedules are not implemented. The free Stooq/Yahoo/Binance adapters provide read-only daily historical bars for research; they are not real-time feeds and are not wired as a live execution signal source. Synthetic demo quotes validate the signal/risk/paper plumbing. Never connect live credentials to this starter.
 
 
 ## v0.2.1 paper-risk hardening
