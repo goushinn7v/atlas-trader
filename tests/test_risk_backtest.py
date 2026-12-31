@@ -50,5 +50,10 @@ def test_risk_backtest_reports_rejected_orders_after_drawdown_breaker():
                                max_drawdown_pct=0.05,
                                min_confidence=0.1),
     )
-    assert result["max_drawdown_pct"] >= 0
-    assert isinstance(result["rejected_orders"], list)
+    assert result["max_drawdown_pct"] >= 5.0
+    assert result["max_drawdown_tripped"] is True
+    assert result["rejected_orders"]
+    assert any(
+        "Maximum drawdown circuit breaker" in item["reason"]
+        for item in result["rejected_orders"]
+    )
