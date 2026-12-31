@@ -130,7 +130,8 @@ class RiskManager:
                 p.quantity * p.market_price for p in portfolio.positions
                 if p.asset.asset_class == order.asset.asset_class and p.asset.symbol == order.asset.symbol
             )
-            if current_symbol_value + notional > portfolio.equity * self.config.max_position_pct:
+            # Allow tiny floating-point rounding noise at an exact allocation cap.
+            if current_symbol_value + notional > portfolio.equity * self.config.max_position_pct + 1e-9:
                 return False, "Trade would exceed max_position_pct for this asset."
         if order.side.value == "buy" and notional > portfolio.cash:
             return False, "Insufficient paper cash."
