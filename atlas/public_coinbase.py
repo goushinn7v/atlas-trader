@@ -91,9 +91,21 @@ def build_coinbase_event(product_id: str, sequence: int, book: dict, trade: dict
     ask_depth = sum(q for _, q in asks)
     trade_time = trade.get("time")
     try:
-        timestamp = datetime.fromisoformat(trade_time.replace("Z", "+00:00")) if trade_time else datetime.now(timezone.utc)
+        exchange_trade_timestamp = (
+            datetime.fromisoformat(trade_time.replace("Z", "+00:00"))
+            if trade_time else None
+        )
+        if exchange_trade_timestamp is not None and (
+            exchange_trade_timestamp.tzinfo is None
+            or exchange_trade_timestamp.utcoffset() is None
+        ):
+            exchange_trade_timestamp = exchange_trade_timestamp.replace(tzinfo=timezone.utc)
     except (AttributeError, ValueError):
-        timestamp = datetime.now(timezone.utc)
+        exchange_trade_timestamp = None
+    # Freshness gates must use local receipt time, not the exchange trade
+    # timestamp: delayed public trade messages can legitimately arrive late.
+    # Preserve the exchange timestamp separately for latency/data diagnostics.
+    received_at = datetime.now(timezone.utc)
     base = product_id.split("-")[0]
     quote = Quote(
         asset=Asset(symbol=product_id, asset_class=AssetClass.CRYPTO, venue="coinbase-advanced-trade"),
@@ -101,7 +113,12 @@ def build_coinbase_event(product_id: str, sequence: int, book: dict, trade: dict
         source="coinbase_advanced_trade_public_websocket_level2_market_trades",
         is_live=True,
         metadata={
-            "receipt_timestamp": datetime.now(timezone.utc).isoformat(),
+            "receipt_timestamp": received_at.isoformat(),
+            "exchange_trade_timestamp": (
+                exchange_trade_timestamp.isoformat()
+                if exchange_trade_timestamp is not None else None
+            ),
+            "freshness_timestamp_semantics": "local_receipt_time_for_quality_gate",
             "bid_quantity": bid_qty,
             "ask_quantity": ask_qty,
             "orderbook_imbalance": (bid_depth - ask_depth) / (bid_depth + ask_depth),
@@ -114,7 +131,7 @@ def build_coinbase_event(product_id: str, sequence: int, book: dict, trade: dict
         },
     )
     return MarketEvent(
-        event_id=f"coinbase:{product_id}:{sequence}:{timestamp.timestamp():.6f}",
+        event_id=f"coinbase:{product_id}:{sequence}:{received_at.timestamp():.6f}",
         sequence=sequence, quote=quote,
     )
 
