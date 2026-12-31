@@ -185,13 +185,20 @@ if st.button("重新执行账户完整性检查", use_container_width=True):
 st.warning("模拟交易专用。演示模块使用合成行情；公开行情验证仅读取交易所公开市场数据，不连接账户、不调用下单接口、不执行实盘交易。")
 
 st.subheader("公开行情接入验证 · PAPER ONLY")
-st.caption("通过 Binance 无需密钥的公开现货行情接口读取 BTCUSDT 最优买卖价与最新成交价；连续轮询 10 次，逐条经过行情质量门和模拟执行协调器。不会调用交易所下单接口，也不会自动成交。")
+st.caption("通过 Binance 无需密钥的公开现货行情接口读取最优买卖价与最新成交价；连续轮询 10 次，逐条经过行情质量门和独立临时模拟账本。验证不会触碰当前模拟账户，也不会调用交易所下单接口或自动成交。")
 public_symbol = st.text_input("公开现货交易对", value="BTCUSDT", key="public_market_symbol")
 if st.button("运行 10 轮公开行情验证", use_container_width=True, disabled=not integrity["passed"]):
     try:
+        # Use a disposable in-memory paper ledger for public-feed validation.
+        # Never attach this check to the user's persistent paper account.
+        validation_broker = PaperBroker(
+            starting_cash=10000.0, slippage_bps=0.0, fee_rate=0.0
+        )
+        validation_order_manager = PaperOrderManager(validation_broker)
+        validation_risk_manager = build_risk_manager()
         public_engine = PaperTradingEngine(
-            order_manager,
-            st.session_state.risk_manager,
+            validation_order_manager,
+            validation_risk_manager,
             router=SignalRouter(min_confidence=0.55, min_engines=2),
             config=EngineConfig(default_quantity=1, auto_fill_paper_orders=False),
         )
