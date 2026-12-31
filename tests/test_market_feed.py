@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 import pandas as pd
 import pytest
 
-from atlas.market_feed import MarketBar, MarketDataHub, _frame_to_bars
+from atlas.market_feed import MarketBar, MarketDataHub, _frame_to_bars, daily_bar_quality
 from atlas.models import AssetClass
 
 
@@ -100,3 +100,35 @@ def test_hub_registration_and_input_validation():
         MarketDataHub([]).fetch_daily(
             AssetClass.STOCK, "AAPL", date(2026, 1, 1), date(2026, 1, 5)
         )
+
+
+
+def test_crypto_quality_reports_missing_calendar_day_without_filling_it():
+    from datetime import timedelta
+    from atlas.market_feed import daily_bar_quality
+
+    first = bar("BTCUSDT", AssetClass.CRYPTO)
+    third = MarketBar(
+        symbol="BTCUSDT", asset_class=AssetClass.CRYPTO,
+        timestamp=first.timestamp + timedelta(days=2), close=102,
+        source="stub", volume=10,
+    )
+    report = daily_bar_quality([first, third], AssetClass.CRYPTO)
+    assert report["bar_count"] == 2
+    assert report["missing_calendar_dates"] == ["2026-01-03"]
+    assert report["continuous"] is False
+
+
+def test_stock_quality_does_not_treat_weekends_as_missing_sessions():
+    from datetime import timedelta
+    from atlas.market_feed import daily_bar_quality
+
+    friday = bar()
+    monday = MarketBar(
+        symbol="AAPL", asset_class=AssetClass.STOCK,
+        timestamp=friday.timestamp + timedelta(days=3), close=101,
+        source="stub", volume=10,
+    )
+    report = daily_bar_quality([friday, monday], AssetClass.STOCK)
+    assert report["missing_calendar_dates"] == []
+    assert report["continuous"] is True
